@@ -21,6 +21,9 @@ var runtime_cost: Dictionary = {}
 var dead: bool = false
 var first_shell_used: bool = false
 var is_terrain: bool = false   # v0.89 地形卡：横躺占格、不参与攻击但挡路
+# v0.110 死亡牌永久损伤棘轮：uid 关联牌组真源索引，is_deathcard 标记身份。
+var uid: String = ""
+var is_deathcard: bool = false
 
 static var _eid_seq: int = 0
 
@@ -54,6 +57,9 @@ func _init(card_id_v: String, side_v: String, overrides: Dictionary = {}) -> voi
 	runtime_cost = rc if rc != null else {}
 	dead = false
 	first_shell_used = false
+	# v0.110：从归一化条目继承 uid / 死亡牌身份（战后据此回写永久损伤）
+	uid = String(overrides.get("uid", ""))
+	is_deathcard = bool(overrides.get("is_deathcard", false)) or card_id_v == "boss_death"
 
 func total_attack() -> int:
 	return maxi(0, attack + temp_attack + permanent_attack)

@@ -358,8 +358,7 @@ func _build_graveyard() -> void:
 
 func _grave_card_label(rec: Dictionary) -> String:
 	var nm := String(rec.get("name", rec.get("display_name", "无名氏")))
-	if nm.begins_with("死亡卡 · "):
-		nm = nm.trim_prefix("死亡卡 · ")
+	nm = nm.trim_prefix("归墟 · ").trim_prefix("死亡卡 · ")	# 新名归墟 + 旧存档兼容
 	var atk := int(rec.get("attack", 0))
 	var hp := int(rec.get("health", 0))
 	var cost_cn := "0费"
@@ -396,8 +395,7 @@ func _on_grave_pick(index: int) -> void:
 	_head("召回 · 再走一程", "先人之卡已从墓园归来")
 	_add_message()
 	var nm := String(rec.get("name", "无名氏"))
-	if nm.begins_with("死亡卡 · "):
-		nm = nm.trim_prefix("死亡卡 · ")
+	nm = nm.trim_prefix("归墟 · ").trim_prefix("死亡卡 · ")	# 新名归墟 + 旧存档兼容
 	var seq := int(rec.get("seq", 1))
 	_say("【%s】从墓园回到你身边（第 %d 次铭刻的先人）。他不会从墓园消失——轮回，本就是一次次重逢。" % [nm, seq])
 	if _fx != null:

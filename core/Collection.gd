@@ -6,6 +6,7 @@ extends RefCounted
 ## 机制无关骨架，不写任何具体卡牌内容。
 
 const CAPACITY: int = DeckConfig.COLLECTION_CAP
+const DeathCardWear := preload("res://core/DeathCardWear.gd")
 
 var cards: Array[CardInstance] = []
 var capacity_override: int = 0   # 黄昏的赌局「薄囊」可压低上限；0=用默认 CAPACITY
@@ -24,6 +25,9 @@ func can_add() -> bool:
 
 func add(card: CardInstance) -> bool:
 	if card == null or not can_add():
+		return false
+	# v0.110 虚无：携带 void 印记的卡无论以何种方式获得，立即消失、不入背包。
+	if DeathCardWear.is_void(card):
 		return false
 	cards.append(card)
 	return true

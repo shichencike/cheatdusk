@@ -38,7 +38,8 @@ class BakerDraw extends Control:
 			String(params.get("card_id", "")), String(params.get("cname", "")),
 			int(params.get("atk", 0)), int(params.get("hp", 0)),
 			params.get("sigils", []) as Array, params.get("cost", {}) as Dictionary,
-			bool(params.get("is_item", false)), false, false, false)
+			bool(params.get("is_item", false)), false, false, false,
+			bool(params.get("broken", false)))
 
 ## 卡面签名：决定是否需要重烘焙。只含影响「静态卡面」的字段。
 static func signature(params: Dictionary) -> String:
@@ -54,6 +55,7 @@ static func signature(params: Dictionary) -> String:
 		String(cost.get("resource", "")),
 		str(int(cost.get("amount", 0))),
 		"1" if bool(params.get("is_item", false)) else "0",
+		"1" if (bool(params.get("broken", false)) or String(params.get("card_id", "")) == "boss_death") else "0",
 	])
 
 ## 同步取纹理：命中缓存直接返回；未命中返回 null（调用方改调 bake_async）。

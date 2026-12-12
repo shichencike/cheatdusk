@@ -56,6 +56,9 @@ var _hand_buff: int = 0
 ## v0.104「献祭的重量」：本场每一次献祭的账本——{name, card_id, value, turn, bone}。
 ## 逐条记录"永久失去了谁"，供骨坛痕迹物件化与结算文案使用；不是数字 HUD。
 var sacrifice_ledger: Array = []
+## v0.110 死亡牌永久损伤棘轮：uid -> {name, before_hp, before_atk, min_hp, min_atk}。
+## 出牌时记战前基线；受伤/受削时记战中最低。战后由 BattleScreen 交给 GameState 写回真源。
+var deathcard_vitals: Dictionary = {}
 # v0.93 殉爆连锁重入守卫：同一造物在一次殉爆链里只炸一次，避免 A→B→A 无限递归。
 var _detonating: Dictionary = {}
 # v0.95 灾祸：本场被点燃而从手牌移除的 cardId（战后回归由牌组真源保证，此表仅作本场记录/演出）。
@@ -432,6 +435,15 @@ func play_card(hand_index: int, lane_index: int, side: String = "player", sacrif
 	var creature := Creature.new(id, side, entry)
 	lanes[lane_index] = creature
 	hand.remove_at(hand_index)
+	# v0.110 死亡牌永久损伤棘轮：玩家侧死亡牌登记战前基线（定制数值已由 entry 带进来）
+	if side == "player" and creature.is_deathcard and not creature.uid.is_empty():
+		deathcard_vitals[creature.uid] = {
+			"name": creature.name,
+			"before_hp": creature.max_health,
+			"before_atk": creature.attack,
+			"min_hp": creature.health,
+			"min_atk": creature.attack,
+		}
 	_log(1, "出牌 %s → %s 第 %d 格" % [creature.name, side, lane_index],
 		{"eid": creature.eid, "cardId": id, "side": side, "laneIndex": lane_index,
 		 "attack": creature.total_attack(), "health": creature.health})
@@ -534,6 +546,12 @@ func damage_creature(target: Creature, amount: int, cause: String = "attack") ->
 	if dmg <= 0:
 		return
 	target.health -= dmg
+	# v0.110：玩家侧死亡牌受伤 → 记战中最低血（棘轮写回真源用）
+	if target.side == "player" and target.is_deathcard and not target.uid.is_empty() \
+			and deathcard_vitals.has(target.uid):
+		var v: Dictionary = deathcard_vitals[target.uid]
+		v["min_hp"] = mini(int(v.get("min_hp", target.max_health)), target.health)
+		deathcard_vitals[target.uid] = v
 	_log(1, "%s 受到 %d 伤害（%s）" % [target.name, dmg, cause],
 		{"eid": target.eid, "cardId": target.card_id, "side": target.side, "amount": dmg, "cause": cause, "healthAfter": target.health})
 	_event("creature_damaged", {"eid": target.eid, "amount": dmg, "cause": cause})
@@ -1149,6 +1167,23 @@ func activate_mirror() -> void:
 		enemy_lanes[i] = m
 		enemy_queue[i] = null
 	_event("render_board", {})
+
+## v0.110 死亡牌永久损伤报告：供视图层战后写回牌组真源。
+## 棘轮规则：战后值 = min(战前, 战中最低)；增益（战中>战前）不固化。
+func deathcard_wear_report() -> Dictionary:
+	var out := {}
+	for uid in deathcard_vitals.keys():
+		var v: Dictionary = deathcard_vitals[uid]
+		var bh := int(v.get("before_hp", 0))
+		var mh := int(v.get("min_hp", bh))
+		out[uid] = {
+			"name": String(v.get("name", "")),
+			"before_hp": bh,
+			"before_atk": int(v.get("before_atk", 0)),
+			"min_hp": mini(bh, mh),
+			"min_atk": int(v.get("min_atk", 0)),
+		}
+	return out
 
 func end_battle(result_v: String, meta: Dictionary = {}) -> void:
 	if over:

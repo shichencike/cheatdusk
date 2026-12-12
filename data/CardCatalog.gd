@@ -53,6 +53,11 @@ static func all() -> Array:
 		# rarity=special 不进 build_main_deck_ids 随机池；回合末若仍在手中，随机烧掉一张其他手牌。
 		_card("calamity", "灾祸", "creature", null, 0, 1, ["worthy_sacrifice"], "special",
 			"烫手的灾祸：0 攻 1 血，献祭时算作 3 点血；回合结束时若仍在手中，随机一张其他手牌将被点燃——本场战斗中消失，战后回归。", TribeCatalog.NONE),
+		# ---- v0.110 虚无：死亡牌血尽后的终点形态 / 可转移的"永久删卡"印记载体 ----
+		# 用户命题：0 费、0 攻 0 血、印记"虚无"——无论以何种方式获得，立即消失、移出牌组。
+		# 叙事：连死亡都会死。死亡牌在战斗中被磨到 0 血→化为虚无→从牌组永久移除（衔尾蛇终点）。
+		_card("void", "虚无", "creature", null, 0, 0, ["void"], "special",
+			"虚无：0 费 0 攻 0 血，携带虚无印记——无论何时出现在牌组，立即消失、永久移出。死亡牌血尽后化为它，归于无。", TribeCatalog.NONE, true),
 		# ---- v0.89 Terrain 地形卡：原作第一章横躺占格、挡攻击、不可献祭、不可主动打出 ----
 		# 数值照原作：Grand Fir 0/3、Snowy Fir 0/4、Stump 0/4、Gold Nugget 0/2；
 		# 均带 mightyleap(高跳) 原作印记（此处仅作标记，地形本身不会被打出）。
@@ -73,8 +78,10 @@ static func all() -> Array:
 			"狂暴：击败敌方造物永久 +2 攻（本场）；击伤敌方造物 +1 临时攻（回合末消散）。"),
 		_boss_card("boss_plague", "瘟疫", null, 1, 3, ["black_plague", "partner"], "legendary", "plague",
 			"黑死病 + 伙伴（按携带者种族召唤一只同族造物；无族则随机择族召唤）。"),
-		_boss_card("boss_death", "死亡", null, 0, 0, ["consume"], "legendary", "death",
-			"任意造物死亡伤害 +1（初始 1）；使用时指定目标攻击。", "item"),
+		# v0.110 死亡牌改为普通手牌造物（不再是不站场的道具），
+		# 这样它锻造出的攻/血才真正上场、被攻击受伤、战后永久保留战伤（血尽化虚无）。
+		_boss_card("boss_death", "归墟", null, 0, 0, ["consume"], "legendary", "death",
+			"归墟：可站上棋盘的手牌造物，携带铭刻时选定的攻/血；战斗中受的伤永久留下，血尽化为虚无。"),
 		_boss_card("boss_famine", "饥荒", null, 3, 4, ["hunger", "invalid"], "legendary", "famine",
 			"手中仅此牌时可打出。饥饿 + 无效。"),
 		# v0.97 移除命运之骰（道具牌），道具系统重构见 ItemCatalog。

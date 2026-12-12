@@ -6,6 +6,7 @@ extends RefCounted
 ## 卡牌实例用 CardInstance，复用其分层存档（未变更只存 id）。
 
 const CAPACITY: int = DeckConfig.DECK_SIZE
+const DeathCardWear := preload("res://core/DeathCardWear.gd")
 
 var cards: Array[CardInstance] = []
 
@@ -23,6 +24,9 @@ func can_add() -> bool:
 
 func add(card: CardInstance) -> bool:
 	if card == null or not can_add():
+		return false
+	# v0.110 虚无：携带 void 印记的卡无论以何种方式获得，立即消失、不入牌组。
+	if DeathCardWear.is_void(card):
 		return false
 	cards.append(card)
 	return true

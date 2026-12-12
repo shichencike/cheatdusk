@@ -5,12 +5,20 @@ extends RefCounted
 ##   从失败时牌组抽三张选费用 → 抽三张选攻/血 → 抽三张选印记 → 命名 → 玩家被"做成"卡。
 ## 本类只做数据锻造，不做演出；演出在 DeathCardRitual。
 ## 牌不足时按原作 Leshy 补全规则用默认补全；RNG 由外部传入以保证确定性。
+##
+## 【v0.111 命名约定 · 必读】首领这张牌正式定名「归墟」(id 仍为 boss_death 以兼容存档)。
+##   「归墟」= 首领死亡牌，可站场、破碎、带锻造数值、血尽化虚无；
+##   「虚无」= 另一张 0费/0攻/0血、携带虚无印记(获得即消失)的删卡工具牌。
+##   两者是不同的东西，勿再混称。玩家可见名前缀统一为"归墟 · "，旧档"死亡卡 · "仍兼容剥离。
 
 const DEFAULT_ATTACK := 2
 const DEFAULT_HEALTH := 2
 const NAME_MAX := 16
 const DEATH_ID := "boss_death"
 const IDENTITY_SIGIL := "consume"   # 本作死亡卡身份印记；继承第三张印记时保留
+## v0.110 破碎风格：死亡卡都带"死过一次"的破碎视觉（裂纹/缺角/炭边），比原作更逆天。
+## 用 _broken 标记持久化到存档，卡面绘制据此叠加破碎层。
+const BROKEN_FLAG := "_broken"
 
 ## 三次各抽最多 3 张候选（每次独立从全牌组不放回抽，轮次间可重复——与原作一致）。
 ## 排除其他死亡卡（原作：死亡卡不可作供体）。
@@ -79,5 +87,7 @@ static func forge(cost_pick, stat_pick, sigil_pick, name: String = "") -> CardIn
 		nm = "无名氏"
 	if nm.length() > NAME_MAX:
 		nm = nm.substr(0, NAME_MAX)
-	dc.display_name = "死亡卡 · " + nm
+	dc.display_name = "归墟 · " + nm	# v0.111 首领牌正式定名"归墟"，与虚无牌区分
+	# v0.110 破碎风格：死过一次的卡，卡面永久带裂纹/缺角/炭边
+	dc.broken = true
 	return dc

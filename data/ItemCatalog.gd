@@ -4,8 +4,9 @@ extends RefCounted
 ## 只收录本作真实存在的道具；机制内核借鉴原作第一章，但名字/描述/数值/图标
 ## 均为原创或公共领域木刻，不搬任何原作专名或美术。
 ## 命运骰（dice_of_fate）与宝石（gem）已在 v0.97 移除，不再收录。
-## v0.100：死亡卡回归纯卡牌身份——它是 CardCatalog 里的可打出卡牌（boss_death），
-## 从手牌打出走 play_card → use_item("boss_death") → use_death_card，不再占道具屏格子。
+## v0.100：死亡卡回归纯卡牌身份，不占道具屏格子。
+## v0.110：死亡牌进一步改为可站场的手牌造物（boss_death, kind=creature），
+## 从手牌打出走 play_card 站上棋盘，可被攻击受伤、战后永久保留战伤。
 ## 本目录只收录真正的"物件道具"，当前仅锤子。
 
 const ID_HAMMER: String = "hammer"

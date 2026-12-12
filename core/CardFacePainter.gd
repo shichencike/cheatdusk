@@ -24,7 +24,8 @@ static func load_font() -> Font:
 ## 参数与旧 BattleScreen._draw_card_face 完全一致，cv 为绘制目标。
 static func paint_face(cv: CanvasItem, r: Rect2, font: Font, card_id: String, cname: String,
 		atk: int, hp: int, sigils: Array, cost: Dictionary, is_item: bool,
-		highlight: bool, show_back: bool, sacrifice_mark: bool = false) -> void:
+		highlight: bool, show_back: bool, sacrifice_mark: bool = false,
+		broken: bool = false) -> void:
 	if show_back:
 		cv.draw_rect(r, Color("5a1616"), true)
 		cv.draw_rect(r, C_GOLD, false, 2.0)
@@ -81,6 +82,12 @@ static func paint_face(cv: CanvasItem, r: Rect2, font: Font, card_id: String, cn
 	# 费用角标（右上）——照原作：所需血/骨/能/燃料用「图形计数」直示
 	if not cost.is_empty():
 		cost_pips(cv, r, nb, font, String(cost.get("resource", "")), int(cost.get("amount", 0)))
+	# v0.110 破碎风格：死过一次的死亡牌——裂纹 + 缺角 + 炭边，比原作更逆天。
+	# 画在插画/徽章之上、选中高亮之下，保证高亮仍完整可读。
+	# 兜底：card_id==boss_death 即视为死亡牌，覆盖回放/飞行/手牌/3D 所有绘制路径，
+	# 无需每个调用点都传 broken（墓园召回的死亡牌 template_id 亦为 boss_death）。
+	if broken or card_id == "boss_death":
+		draw_broken(cv, r, card_id + "|" + cname)
 	# 选中态：手牌选中用金框；场上造物被选为献祭则红罩 + 点亮血滴 + 贡献值
 	if highlight:
 		if sacrifice_mark:
@@ -93,6 +100,66 @@ static func paint_face(cv: CanvasItem, r: Rect2, font: Font, card_id: String, cn
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 12, VT.GOLD_HI)
 		else:
 			cv.draw_rect(r, VT.GOLD_HI, false, 3.0)
+
+## v0.110 破碎风格叠加层：裂纹 + 缺角 + 炭边。
+## 视觉语义："死过一次"——这张卡是从火里、从死亡里捡回来的，边缘焦黑、卡面龟裂。
+## 全部用确定性 hash(card_id+cname) 驱动，同卡每帧一致（不闪烁），无外部素材。
+static func draw_broken(cv: CanvasItem, r: Rect2, seed_text: String) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(seed_text)
+	# ① 炭边：四周焦黑晕染（内缩多层半透明黑褐），越靠边越黑
+	for i in range(4):
+		var inset := float(i) * 3.0
+		var band := Rect2(r.position + Vector2(inset, inset), r.size - Vector2(inset, inset) * 2.0)
+		if band.size.x <= 0 or band.size.y <= 0:
+			break
+		cv.draw_rect(band, Color(0.06, 0.03, 0.02, 0.13), false, 2.0)
+	# ② 裂纹：从边缘某点向内的折线，2~3 条主干 + 分叉
+	var cracks := 3
+	for c in range(cracks):
+		var edge := rng.randi_range(0, 3)          # 0上 1右 2下 3左
+		var along := rng.randf_range(0.18, 0.82)
+		var start := Vector2.ZERO
+		match edge:
+			0: start = Vector2(r.position.x + r.size.x * along, r.position.y)
+			1: start = Vector2(r.end.x, r.position.y + r.size.y * along)
+			2: start = Vector2(r.position.x + r.size.x * along, r.end.y)
+			3: start = Vector2(r.position.x, r.position.y + r.size.y * along)
+		var inward := Vector2.ZERO
+		match edge:
+			0: inward = Vector2(0, 1)
+			1: inward = Vector2(-1, 0)
+			2: inward = Vector2(0, -1)
+			3: inward = Vector2(1, 0)
+		# 主干：3 段折线，带轻微横向摆动
+		var pts := PackedVector2Array([start])
+		var p := start
+		var lateral := Vector2(-inward.y, inward.x)
+		for seg in range(3):
+			var step_len := r.size.length() * rng.randf_range(0.08, 0.16)
+			p = p + inward * step_len + lateral * rng.randf_range(-0.35, 0.35) * step_len
+			pts.append(p)
+		# 暗影裂缝（宽、半透）+ 亮边细线（模拟翘起的纸纤维）
+		cv.draw_polyline(pts, Color(0.03, 0.02, 0.01, 0.78), 2.6)
+		cv.draw_polyline(pts, Color(0.85, 0.78, 0.60, 0.30), 0.9)
+		# 一条分叉
+		if pts.size() >= 3:
+			var fp := pts[2]
+			var branch := PackedVector2Array([fp, fp + (inward + lateral * 0.6).normalized() * r.size.length() * 0.09])
+			cv.draw_polyline(branch, Color(0.03, 0.02, 0.01, 0.6), 1.8)
+	# ③ 缺角：右上 + 左下两个撕角（用背景色三角盖住，露出"缺口"）
+	var corner_sz := mini(r.size.x, r.size.y) * 0.16
+	var tr := PackedVector2Array([Vector2(r.end.x, r.position.y),
+		Vector2(r.end.x - corner_sz, r.position.y), Vector2(r.end.x, r.position.y + corner_sz)])
+	var bl := PackedVector2Array([Vector2(r.position.x, r.end.y),
+		Vector2(r.position.x + corner_sz * 0.8, r.end.y), Vector2(r.position.x, r.end.y - corner_sz * 0.8)])
+	cv.draw_colored_polygon(tr, Color(0.05, 0.04, 0.03, 0.95))
+	cv.draw_colored_polygon(bl, Color(0.05, 0.04, 0.03, 0.95))
+	# 撕口高光：缺角内侧一道浅色，制造"撕裂"质感
+	cv.draw_line(Vector2(r.end.x - corner_sz, r.position.y), Vector2(r.end.x, r.position.y + corner_sz),
+		Color(0.75, 0.68, 0.50, 0.5), 1.0)
+	cv.draw_line(Vector2(r.position.x + corner_sz * 0.8, r.end.y), Vector2(r.position.x, r.end.y - corner_sz * 0.8),
+		Color(0.75, 0.68, 0.50, 0.5), 1.0)
 
 ## 攻/血徽章：墨底 + 分类色块 + 金描边 + 粗体数字。
 static func stat_badge(cv: CanvasItem, font: Font, x: float, y: float, sz: float,

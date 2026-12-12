@@ -84,13 +84,12 @@ func add(card: CardInstance, source: String = "newgame") -> Dictionary:
 	if card != null:
 		rec = card.to_save_record()
 		var nm := String(card.display_name)
-		if nm.begins_with("死亡卡 · "):
-			nm = nm.trim_prefix("死亡卡 · ")
+		nm = nm.trim_prefix("归墟 · ").trim_prefix("死亡卡 · ")	# 新名归墟 + 旧存档兼容
 		rec["name"] = nm
 	else:
 		# 无卡兜底（不该发生，但绝不锁死流程）
 		rec = {"id": "boss_death", "name": "无名氏", "attack": 2, "health": 2,
-			"sigils": ["consume"], "cost": {}, "display_name": "死亡卡 · 无名氏"}
+			"sigils": ["consume"], "cost": {}, "display_name": "归墟 · 无名氏", "broken": true}
 	rec["seq"] = _records.size() + 1                       # 第几次铭刻
 	rec["failed_at"] = Time.get_unix_time_from_system()
 	rec["source"] = source if (source == "tutorial" or source == "newgame") else "newgame"
@@ -142,7 +141,7 @@ func card_at(index: int) -> CardInstance:
 	if rec.is_empty():
 		return null
 	if not rec.has("display_name"):
-		rec["display_name"] = "死亡卡 · " + String(rec.get("name", "无名氏"))
+		rec["display_name"] = "归墟 · " + String(rec.get("name", "无名氏"))
 	return CardInstance.from_save_record(rec)
 
 func clear_for_test() -> void:

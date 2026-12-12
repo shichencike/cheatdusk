@@ -1,6 +1,7 @@
 class_name DeckEditor
 extends RefCounted
 ## Alter Deck 编辑逻辑 —— 对齐原作第 2 章「左侧牌组 / 右侧背包，
+## v0.110 虚无：from_save 读档后净化所有 void 卡（读档绕过 add，需兜底）。
 ## 点左卸下、点右装备」与用户拍板：只能添加背包里已有的、只能减少牌组里已装备的。
 ## 约束：牌组固定 20、背包上限 60；两向转移失败时回滚，绝不丢牌。
 ## 机制无关骨架：只做卡在两池间的移动与存档往返，不含 UI、不含战斗。
@@ -69,10 +70,15 @@ func to_save() -> Dictionary:
 		"collection": collection.to_save_records(),
 	}
 
+const DeathCardWear := preload("res://core/DeathCardWear.gd")
+
 static func from_save(data: Dictionary) -> DeckEditor:
 	var deck_records: Array = data.get("deck", [])
 	var col_records: Array = data.get("collection", [])
-	return DeckEditor.new(
+	var ed := DeckEditor.new(
 		Deck.from_save_records(deck_records),
 		Collection.from_save_records(col_records)
 	)
+	# v0.110：读档绕过 add，兜底净化"虚无"卡（旧档/异常档里残留的 void 立即消失）
+	DeathCardWear.purge_void(ed.deck.cards, ed.collection.cards)
+	return ed

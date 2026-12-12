@@ -8,6 +8,7 @@ const MAP_W := 1000.0
 const MAP_H := 620.0
 const MapArt := preload("res://core/MapArt.gd")
 const TF := preload("res://core/TextureForge.gd")
+const DeathCardWear := preload("res://core/DeathCardWear.gd")
 
 var _chapter: Dictionary = {}
 var _map: MapGraph = null
@@ -502,9 +503,12 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 	# 构建战斗：玩家牌组作抽牌堆，基础造物池作敌方牌堆
 	var player_deck: Array = []
 	if GameState.deck_editor != null:
-		for c in GameState.deck_editor.deck.cards:
-			var ci: CardInstance = c
-			player_deck.append(ci.template_id)
+		var cards: Array = GameState.deck_editor.deck.cards
+		for i in range(cards.size()):
+			var ci: CardInstance = cards[i]
+			# v0.110：传归一化条目（携带定制攻/血/印记 + uid），死亡牌定制数值才真正进战斗，
+			# 战后凭 uid 把永久损伤写回真源。uid = 牌组索引 "d<i>"。
+			player_deck.append(DeathCardWear.battle_entry(ci, "d%d" % i))
 	var enemy_deck := _enemy_deck_for(node_type, is_boss)
 	var boss_id := "plague" if is_boss else ""
 	# v0.71 黄昏的赌局：战斗内加注效果（叠加在难度三档之上）。
@@ -563,6 +567,20 @@ func _enemy_deck_for(node_type: String, is_boss: bool) -> Array:
 	return out
 
 func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
+	# v0.110 死亡牌永久损伤棘轮：先取战斗账本，写回牌组真源（存活/化虚无），再写档。
+	# 必须在 scr 释放前读取——battle 随 BattleScreen 一起销毁。
+	if is_instance_valid(scr):
+		var b: Battle = scr.get("battle") as Battle
+		if b != null:
+			var report: Dictionary = b.call("deathcard_wear_report")
+			if not report.is_empty() and GameState.deck_editor != null:
+				var wr: Dictionary = DeathCardWear.apply_report(GameState.deck_editor.deck.cards, report)
+				for d in wr.get("damaged", []):
+					_log_map("死亡牌永久损伤：%s → 血%d 攻%d" % [
+						String((d as Dictionary).get("name", "")),
+						int((d as Dictionary).get("hp", 0)), int((d as Dictionary).get("atk", 0))])
+				for v in wr.get("voided", []):
+					_log_map("死亡牌血尽化虚无，永久移出牌组：%s" % String((v as Dictionary).get("name", "")))
 	await get_tree().create_timer(1.4).timeout
 	if is_instance_valid(scr):
 		scr.queue_free()

@@ -29,6 +29,9 @@ var _base_sigils: Array[String] = []
 # v0.108 死亡卡三选一：cost/display_name 也需持久化，记基线供 is_modified 判定
 var _base_cost: Dictionary = {}
 var _base_display_name: String = ""
+# v0.110 破碎风格：死亡牌"死过一次"的卡面标记（裂纹/缺角/炭边）。默认 false，非变更项。
+var broken: bool = false
+var _base_broken: bool = false
 
 func _init(template: String = "", atk: int = 0, hp: int = 0) -> void:
 	template_id = template
@@ -54,6 +57,7 @@ func _init(template: String = "", atk: int = 0, hp: int = 0) -> void:
 	_base_health = health
 	_base_cost = cost.duplicate(true)
 	_base_display_name = display_name
+	_base_broken = broken
 
 func set_sigils(ids: Array, innate_ids: Array = []) -> void:
 	sigils = SigilSet.new()
@@ -83,6 +87,9 @@ func is_modified() -> bool:
 	# v0.108 死亡卡三选一：费用/名字变化也算修改，否则读档会丢失
 	if cost != _base_cost or display_name != _base_display_name:
 		return true
+	# v0.110 破碎风格：破碎标记变化也算修改
+	if broken != _base_broken:
+		return true
 	return false
 
 ## 分层存档记录：未变更只返回 id 字符串；变更返回 id + 变更字段。
@@ -99,6 +106,7 @@ func to_save_record() -> Variant:
 		"transfer_count": transfer_count,
 		"cost": cost.duplicate(true),          # v0.108 死亡卡三选一：费用持久化
 		"display_name": display_name,          # v0.108 死亡卡命名持久化
+		"broken": broken,                      # v0.110 破碎风格持久化
 	}
 
 static func from_save_record(rec: Variant) -> CardInstance:
@@ -122,6 +130,9 @@ static func from_save_record(rec: Variant) -> CardInstance:
 			c.cost = (rc as Dictionary).duplicate(true)
 	if rec.has("display_name"):
 		c.display_name = String(rec.get("display_name", c.display_name))
+	# v0.110 破碎风格：旧存档无此字段则保持 false（安全兼容）
+	if rec.has("broken"):
+		c.broken = bool(rec.get("broken", false))
 	# 基线 = 模板原值（_init 已设），这样 is_modified 能正确反映"此牌被改过"。
 	var tpl_sigils: Array = CardCatalog.by_id(c.template_id).get("sigils", [])
 	var base_sigils: Array[String] = []

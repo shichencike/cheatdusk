@@ -9,6 +9,7 @@ signal forged(card: CardInstance, name: String)
 signal cancelled
 
 const Forge := preload("res://core/DeathCardForge.gd")
+const Painter := preload("res://core/CardFacePainter.gd")
 
 enum { PICK_COST, PICK_STATS, PICK_SIGILS, NAME, RITUAL_LIGHT, RITUAL_CLOSE, RITUAL_FLAME, RITUAL_REVEAL, DONE }
 
@@ -308,7 +309,7 @@ func _draw_death_card(font: Font, center: Vector2, scale: float, alpha: float) -
 	draw_circle(head.position + Vector2(head.size.x * 0.65, head.size.y * 0.45), 4.0 * scale, Color(1.0, 0.9, 0.6, alpha))
 	# 名字
 	if _card != null:
-		var nm := _card.display_name.replace("死亡卡 · ", "")
+		var nm := _card.display_name.replace("归墟 · ", "").replace("死亡卡 · ", "")
 		_draw_centered(font, nm, center + Vector2(0, h * 0.30), 22, Color("f2cf7a"), alpha)
 		# 费用 / 攻 / 血
 		var cost_s := _res_cn(String(_card.cost.get("resource", ""))) + str(int(_card.cost.get("amount", 0)))
@@ -318,6 +319,8 @@ func _draw_death_card(font: Font, center: Vector2, scale: float, alpha: float) -
 		var sg: Array = _card.sigils.all()
 		if not sg.is_empty():
 			_draw_centered(font, _sigils_cn(sg), center + Vector2(0, h * 0.46), 15, Color("a99b7d"), alpha)
+		# v0.110 破碎风格：从死亡里捡回来的卡——裂纹 + 缺角 + 炭边
+		Painter.draw_broken(self, r, _card.display_name)
 
 func _draw_eyes_closed_hint(font: Font, center: Vector2, txt: String, a: float) -> void:
 	_draw_centered(font, txt, center, 22, Color(0.9, 0.85, 0.7, a))

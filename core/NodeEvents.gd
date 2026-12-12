@@ -145,8 +145,26 @@ func magic_transfer(donor_pool: String, donor_index: int, receiver_pool: String,
 	receiver.transfer_count = receiver.sigils.transfer_count()
 	var donor_name := card_display_name(donor)
 	_remove_card(donor_pool, donor_index)
-	_log("info", "魔法阵：供体 %s 献祭，转移印记 %s 给受体 %s" % [
-		donor_name, str(moved_names), card_display_name(receiver)])
+	# v0.110 虚无：若转移的印记里含"虚无"，受体立即化为虚无、移出牌组/背包。
+	# 规则："无论以哪种方式获得携带该印记的卡牌，立即消失、移出牌组"。
+	var receiver_vanished := false
+	if moved.has("void"):
+		var dcards := _editor.deck.cards
+		var ccards := _editor.collection.cards
+		for i in range(dcards.size()):
+			if dcards[i] == receiver:
+				dcards.remove_at(i)
+				receiver_vanished = true
+				break
+		if not receiver_vanished:
+			for i in range(ccards.size()):
+				if ccards[i] == receiver:
+					ccards.remove_at(i)
+					receiver_vanished = true
+					break
+	_log("info", "魔法阵：供体 %s 献祭，转移印记 %s 给受体 %s%s" % [
+		donor_name, str(moved_names), card_display_name(receiver),
+		"（受体带虚无印记，立即化为虚无消失）" if receiver_vanished else ""])
 	return {
 		"ok": true, "moved": moved, "moved_names": moved_names,
 		"donor_name": donor_name, "receiver_name": card_display_name(receiver),

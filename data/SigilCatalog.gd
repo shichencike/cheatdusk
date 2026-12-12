@@ -58,6 +58,12 @@ static func all_defs() -> Array:
 		"上场时召唤一只同族造物；携带者无族则随机择一个现实种族召唤（v0.95 按用户规则重做）", SigilDef.HOOK_PLAY))
 	out.append(_def("gift_box", "礼物盒", SigilDef.CAT_TRIGGER, "携带者死亡时玩家获得随机一张卡；酸雨腐蚀致死不给", SigilDef.HOOK_DEATH))
 	out.append(_def("consume", "消耗", SigilDef.CAT_FINISH, "使用后/死亡后本场不再出现，战斗结束回归", SigilDef.HOOK_USE))
+	# ---- v0.110 虚无：死亡牌血尽终点 / 永久删卡的印记载体 ----
+	# "无论以哪种方式获得携带该印记的卡牌，立即消失、移出牌组；出现在牌组时也立即移除"。
+	# 效果不在战斗 hook，而在入组层（Deck/Collection.add + 战后写回）拦截；此处提供定义/显示名。
+	out.append(_def("void", "虚无", SigilDef.CAT_FINISH,
+		"携带此印记的卡牌无论何时出现在牌组，立即消失、永久移出（死亡牌血尽后化为虚无）",
+		SigilDef.HOOK_USE))
 	# ---- v0.86 用户纠错后新增（查证 Fandom/purefunc/speedrun.com，均非专属可转移）----
 	# 三血献祭 Worthy Sacrifice：献祭时算 3 血而非 1 血（黑山羊等）。
 	out.append(_def("worthy_sacrifice", "三血献祭", SigilDef.CAT_RESOURCE,

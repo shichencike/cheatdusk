@@ -86,7 +86,7 @@ func _on_tutorial_finished(_result: String) -> void:
 ## 仪式完成：用定制卡发牌/写档/保存名字，再回主菜单（元叙事：天快亮了，去歇着吧）。
 func _on_deathcard_forged(card: CardInstance) -> void:
 	if card != null and _director != null:
-		_director.set_death_card_name(card.display_name.replace("死亡卡 · ", ""))
+		_director.set_death_card_name(card.display_name.replace("归墟 · ", "").replace("死亡卡 · ", ""))
 	# v0.109：教学战死亡卡也入永久墓园（source=tutorial），与后续新局共享墓园
 	if card != null:
 		var garden := get_node_or_null("/root/GardenOfDead")
@@ -111,7 +111,7 @@ func _grant_death_card(forged_card: CardInstance = null) -> void:
 	var dc: CardInstance = forged_card
 	if dc == null:
 		dc = CardInstance.new("boss_death")
-		dc.display_name = "死亡卡 · %s" % (_director.death_card_name if _director != null else "无名氏")
+		dc.display_name = "归墟 · %s" % (_director.death_card_name if _director != null else "无名氏")
 	GameState.deck_editor.collection.add(dc)
 	# 写档（保留 legacy 标记，供后续新游戏继承这张死亡卡）
 	var save := get_node_or_null("/root/SaveStore")
