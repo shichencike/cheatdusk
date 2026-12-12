@@ -66,8 +66,9 @@ var _hint_bar: Label = null     # v0.81：底部提示条（3D 模式右侧面�
 var _banner: Label = null
 var _sigil_book: Control = null   # 印记书浮层（打开时入树）
 var _codex: Control = null        # v0.86 造物图鉴浮层（打开时入树）
-var _item_slots: Array = []       # v0.79 右栏 3 个道具格屏幕矩形（点击用）
-var _item_slot_ids: Array = []    # v0.97 与 _item_slots 一一对应的道具 id（ItemCatalog）
+var _item_slots: Array = []       # 纯 2D 回退：道具格屏幕矩形（点击用）
+var _item_slot_ids: Array = []    # 纯 2D 回退：与 _item_slots 一一对应的道具 id（ItemCatalog）
+var _hammer_hotspot: Rect2 = Rect2()   # v0.116：3D 实体锤子的屏幕投影点击热区
 
 var _selected_hand: int = -1
 var _selected_sacrifice: Array = []
@@ -686,10 +687,10 @@ func _draw_crt_finish(rect: Rect2) -> void:
 	_draw_crt_vignette(rect)
 	_draw_crt_glare(rect)
 
-# ---- 右侧：道具大屏 + 双牌堆（原作第一章布局）----
-## v0.99：3D 桌面道具实体（老虎钳）移除，道具改由右栏一块「大屏幕」承载：
-## 每格 = 木刻图标 + 名称 + 剩余次数角标 + 可用态边框，点哪格用哪格（按 ItemCatalog id 派发）。
-## 3D 模式画在 info 栏上半（下半留给投影在 y≈430 的 3D 牌堆实体）；纯 2D 回退画整栏 + 2D 牌堆。
+# ---- 右侧：道具 + 双牌堆（原作第一章布局）----
+## v0.116：用户否决 v0.99 的"2D CRT 道具屏妥协"——3D 模式道具改为桌右实体锤子
+## （BattleStage3D 的 Hammer3D），这里只画一枚贴桌面的小标签，不再画电子屏。
+## 纯 2D 回退（_stage3d==null，无 3D/弱机）仍画简化道具条，保证不锁死流程。
 func _draw_right_panel() -> void:
 	var s: Rect2 = _layout.get("info", Rect2())
 	if s.size.x <= 0 or battle == null:
@@ -698,13 +699,28 @@ func _draw_right_panel() -> void:
 	var px := s.position.x + 8.0
 	var py := s.position.y + 10.0
 	var inner_w := s.size.x - 16.0
-	# 道具大屏：3D 模式只占上半（约 58%），避免盖住 3D 牌堆实体；纯 2D 回退占约半栏。
-	var screen_h := (s.size.y * 0.58) if _stage3d != null else (s.size.y * 0.5)
-	_draw_item_screen(Rect2(px, py, inner_w, screen_h), font)
+	if _stage3d != null:
+		# 3D 模式：道具是桌上的实体锤子。此处只更新点击热区（投影锤子位置）+ 顶部小标签。
+		# 清空旧 CRT 道具格热区：3D 模式不再有电子屏，避免隐藏热区误吞点击。
+		_item_slots = []
+		_item_slot_ids = []
+		_update_hammer_hotspot()
+		var can_use := battle.items.can_use(ItemCatalog.ID_HAMMER)
+		var lbl := "锤子 · 本回合可用" if can_use else "锤子 · 已用尽"
+		var lcol := C_GOLD if can_use else Color(C_PAPER_D, 0.7)
+		draw_string(font, Vector2(px, py + 4), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, lcol)
+		_stage3d.call("set_hammer_available", can_use)
+		# 高亮可用态：在锤子投影处画一圈微光，提示"这是可点的实物"
+		if can_use and _hammer_hotspot.size.x > 0:
+			var hr := _hammer_hotspot.grow(6.0)
+			draw_rect(hr, Color(0.98, 0.78, 0.30, 0.16), false, 1.5)
+	else:
+		# 纯 2D 回退：简化道具条（不画 CRT 大屏），点击走顶栏锤子按钮 / 这里的热区。
+		_draw_item_screen(Rect2(px, py, inner_w, s.size.y * 0.4), font)
 
 	if _stage3d == null:
 		# 纯 2D 回退才画 2D 牌堆（3D 模式牌堆是桌面实体）
-		var deck_y := py + screen_h + 18.0
+		var deck_y := py + s.size.y * 0.4 + 18.0
 		draw_string(font, Vector2(px, deck_y), "牌 堆", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, C_GOLD)
 		deck_y += 12.0
 		var deck_w := minf(inner_w * 0.42, 54.0)
@@ -1948,6 +1964,24 @@ func _hide_region_detail() -> void:
 		_detail_panel.queue_free()
 	_detail_panel = null
 
+## v0.116：把桌上 3D 实体锤子投影成屏幕点击热区（点它=进锤子模式）。
+## 复用 region_anchor("items") 的投影，锤子贴图立牌中心略高于锚点。
+func _update_hammer_hotspot() -> void:
+	if _stage3d == null:
+		_hammer_hotspot = Rect2()
+		return
+	var cam: Camera3D = _stage3d.get("camera") as Camera3D
+	if cam == null:
+		_hammer_hotspot = Rect2()
+		return
+	var w: Vector3 = _stage3d.call("hammer_world")
+	var center := cam.unproject_position(w + Vector3(0, 0.5, 0))
+	var sx := cam.unproject_position(w + Vector3(0.6, 0.5, 0)).x - center.x
+	var sy := cam.unproject_position(w + Vector3(0, 1.2, 0)).y - center.y
+	var hw := maxf(absf(sx), 34.0)
+	var hh := maxf(absf(sy), 46.0)
+	_hammer_hotspot = Rect2(center.x - hw, center.y - hh, hw * 2.0, hh * 2.0)
+
 ## 区域世界锚点 → 屏幕矩形（用相机投影，单一真源 BattleStage3D）。
 func _region_screen_rect(id: String) -> Rect2:
 	if _stage3d == null:
@@ -2193,18 +2227,26 @@ func _gui_input(event: InputEvent) -> void:
 	if _over or _replaying or battle == null:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		# v0.97：右侧道具格点击，按 ItemCatalog id 派发
-		for i in range(_item_slots.size()):
-			var ir: Rect2 = _item_slots[i]
-			if ir.has_point(event.position):
-				var iid := ""
-				if i < _item_slot_ids.size():
-					iid = String(_item_slot_ids[i])
-				if iid == ItemCatalog.ID_HAMMER:
-					_on_hammer()
-				else:
-					_set_hint("本场未携带该道具")
-				return
+		# v0.116：3D 模式点桌上实体锤子（投影热区）→ 进锤子模式 + 挥锤演出
+		if _stage3d != null and _hammer_hotspot.size.x > 0 and _hammer_hotspot.has_point(event.position):
+			if battle.items.can_use(ItemCatalog.ID_HAMMER) and not battle.hammer_used_this_turn:
+				_on_hammer()
+				if _hammer_mode and _stage3d != null:
+					_stage3d.call("hammer_tap")
+			return
+		# 纯 2D 回退：右侧道具格点击，按 ItemCatalog id 派发（3D 模式走 _hammer_hotspot）
+		if _stage3d == null:
+			for i in range(_item_slots.size()):
+				var ir: Rect2 = _item_slots[i]
+				if ir.has_point(event.position):
+					var iid := ""
+					if i < _item_slot_ids.size():
+						iid = String(_item_slot_ids[i])
+					if iid == ItemCatalog.ID_HAMMER:
+						_on_hammer()
+					else:
+						_set_hint("本场未携带该道具")
+					return
 		# v0.98：能量屏一屏三用——点它循环 能量→天气→蜡烛
 		if _energy_screen_rect.size.x > 0.0 and _energy_screen_rect.has_point(event.position):
 			_cycle_readout()
@@ -2218,6 +2260,8 @@ func _gui_input(event: InputEvent) -> void:
 						return
 					var ok := battle.hammer(c.eid)
 					_set_hint("已砸毁 %s" % c.name if ok else "本回合锤子已用")
+					if ok and _stage3d != null:
+						_stage3d.call("hammer_tap")   # v0.116：砸毁瞬间挥锤实体演出
 					_hammer_mode = false
 					queue_redraw()
 					return

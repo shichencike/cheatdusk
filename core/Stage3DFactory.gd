@@ -274,6 +274,48 @@ static func make_bell(parent: Node3D, at: Vector3 = Vector3(-5.5, 0.0, -3.4)) ->
 	make_sphere(root, Vector3(0, 0.76, 0), 0.09, Color("f0d488"))
 	return root
 
+## v0.99 曾删掉桌上道具实体改 2D CRT 大屏；v0.116 用户否决"太过于美观的妥协"，
+## 恢复桌上 3D 实体锤子。用现成木刻素材 hammer.webp 做锤身贴图 + 真 3D 锤头块，
+## 斜立在桌右道具区——从"平贴电子屏里的一行字"变回"桌上可拿起的实物"。
+## meta: head=锤头(用于挥击动画), body=整体节点, usable=可用态。
+static func make_hammer(parent: Node3D, at: Vector3 = Vector3(5.6, 0.0, -1.6), s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Hammer3D"
+	root.position = at
+	root.rotation.y = deg_to_rad(-24.0)
+	parent.add_child(root)
+	# 木刻锤子贴图：竖立在桌上的一块薄"实物牌"，正面对玩家（略后仰）。
+	# 用预处理好的"羊皮底+黑线木刻锤"贴图（hammer_plate.webp），不透明，暗光下仍可辨。
+	var tex: Texture2D = load("res://data/art/hammer_plate.webp") as Texture2D
+	var plate := MeshInstance3D.new()
+	plate.name = "HammerPlate"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.35 * s, 1.35 * s)
+	plate.mesh = quad
+	var hmat := make_textured_material(tex, Color(1, 1, 1), 0.95)
+	# 场景整体偏暗：用 emission_texture=贴图 让木刻按自身明暗发光——
+	# 羊皮底亮、黑线暗，对比不被冲掉，暗光下仍清晰可辨（一张贴图解决）。
+	hmat.emission_enabled = true
+	hmat.emission = Color(0.62, 0.56, 0.42)
+	hmat.emission_texture = tex
+	hmat.emission_energy_multiplier = 0.45   # 够亮看清又不冲淡黑线
+	plate.material_override = hmat
+	plate.rotation.x = deg_to_rad(-12.0)   # 后仰，像靠在桌上的实物牌
+	plate.position = Vector3(0, 0.72 * s, 0)
+	root.add_child(plate)
+	# 立体厚度：木刻贴图已含锤头形象，不再叠 3D 锤头块遮挡（v0.116 图证修正）。
+	# 用薄木背板给立牌厚度，meta head 指向它供挥击动画用。
+	var head := make_box(root, Vector3(0, 0.72 * s, -0.05 * s),
+		Vector3(1.22 * s, 1.22 * s, 0.08 * s), Color("4a3520"))
+	head.name = "HammerBacking"
+	head.rotation.x = plate.rotation.x   # 背板跟随立牌后仰，避免顶边露出黑条
+	# 桌面小底座：让锤子"立"在桌上而非悬空
+	make_cylinder(root, Vector3(0, 0.04 * s, 0), 0.30 * s, 0.08 * s, Color("3a2a16"))
+	root.set_meta("head", head)
+	root.set_meta("body", plate)
+	root.set_meta("usable", true)
+	return root
+
 ## v0.99：道具改用 BattleScreen 的 2D 大屏，已移除桌上老虎钳实体（make_pincers）。
 
 ## 桌角烛台群（比战场烛光更靠边，纯氛围）

@@ -17,6 +17,7 @@ var _life_candles: Node3D = null
 var _board_cards: Node3D = null
 var _book3d: Node3D = null
 var _altar3d: Node3D = null       # v0.102 献祭骨坛（低头献祭机位的焦点）
+var _hammer3d: Node3D = null      # v0.116 桌右 3D 实体锤子（替代 2D CRT 道具屏）
 var _sacrifice_marks: Array = []  # v0.104 骨坛外环累积的献祭痕迹（每件永久造物一枚）
 var _built: bool = false
 
@@ -88,8 +89,9 @@ func build() -> void:
 	_scale3d = Factory.make_scale(self, Vector3(-5.6, 0.0, -1.0), 1.05)
 	_bell3d = Factory.make_bell(self, Vector3(-4.8, 0.0, 0.4))
 	_book3d = Factory.make_book(self, Vector3(-4.3, 0.0, 3.5), 1.05)
-	# 右桌（里→外）：v0.99 道具改用 2D 大屏（见 BattleScreen）——不再摆 3D 钳子，省美术素材与纵深遮挡。
-	# 主/副牌堆实体卡背靠外 → 蜡烛在右远桌角。
+	# 右桌（里→外）：v0.116 恢复桌上 3D 实体锤子（木刻贴图+立体锤头），替代 2D CRT 道具屏。
+	# 锤子摆右桌里侧（避开主牌堆 z=1.0 与蜡烛 z=-1.8），主/副牌堆实体卡背靠外 → 蜡烛在右远桌角。
+	_hammer3d = Factory.make_hammer(self, Vector3(5.6, 0.0, -1.6), 1.0)   # 对齐 region_anchor("items")
 	Factory.make_deck_stack(self, Vector3(5.6, 0.0, 1.0), Color("9c2a20"), 1.0)    # 主牌堆（红）
 	Factory.make_deck_stack(self, Vector3(6.8, 0.0, 0.9), Color("3a6a8a"), 0.92)   # 副牌堆（蓝，v0.83 左移避免贴右边缘）
 	# 记命蜡烛：桌右远角两支 = 两条命（原作右侧远桌角燃烧）
@@ -461,8 +463,44 @@ func ring_bell() -> void:
 	tw.tween_property(_bell3d, "position:y", 0.3, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(_bell3d, "position:y", 0.0, 0.24).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 
-## v0.99：道具改用 BattleScreen 的 2D 大屏，桌面不再有 3D 道具实体；
-## sync_items()/hammer_tap() 已移除，ItemRuntime 由 Battle 权威管理、点击派发走 2D 大屏。
+## v0.116：桌上 3D 实体锤子接口（替代 v0.99 的 2D CRT 大屏妥协）。
+## ItemRuntime 仍由 Battle 权威管理；这里只管实体视觉（挥击动画/可用态明暗）。
+## 点击派发：BattleScreen 把锤子的屏幕投影热区映射到 _on_hammer，再调 hammer_tap() 演出。
+
+## 挥锤演出：锤头抬起 → 猛砸 → 回位（配合 BattleScreen 的砸毁结算）。
+func hammer_tap() -> void:
+	if _hammer3d == null:
+		return
+	var head: Node3D = _hammer3d.get_meta("head") as Node3D if _hammer3d.has_meta("head") else null
+	var body: Node3D = _hammer3d.get_meta("body") as Node3D if _hammer3d.has_meta("body") else null
+	var tw := create_tween()
+	# 整体后仰蓄力 → 前砸 → 回弹
+	tw.tween_property(_hammer3d, "rotation:x", -0.5, 0.12).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(_hammer3d, "rotation:x", 0.35, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(_hammer3d, "rotation:x", 0.0, 0.22).set_trans(Tween.TRANS_BOUNCE)
+	if head != null:
+		var htw := create_tween()
+		htw.tween_property(head, "scale", Vector3(1.25, 1.25, 1.25), 0.10)
+		htw.tween_property(head, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BOUNCE)
+	if body != null:
+		var btw := create_tween()
+		btw.tween_property(body, "rotation:z", 0.18, 0.10)
+		btw.tween_property(body, "rotation:z", 0.0, 0.25).set_trans(Tween.TRANS_BOUNCE)
+
+## 锤子本回合是否可用：用尽则整体压暗（视觉反馈，与顶栏按钮 disabled 一致）。
+func set_hammer_available(available: bool) -> void:
+	if _hammer3d == null:
+		return
+	_hammer3d.set_meta("usable", available)
+	var plate: MeshInstance3D = _hammer3d.get_meta("body") as MeshInstance3D if _hammer3d.has_meta("body") else null
+	if plate != null:
+		var mat := plate.material_override as StandardMaterial3D
+		if mat != null:
+			mat.albedo_color = Color(1, 1, 1) if available else Color(0.42, 0.38, 0.34)
+
+## 锤子在世界坐标的位置（供 BattleScreen 投影成屏幕点击热区）。
+func hammer_world() -> Vector3:
+	return _hammer3d.global_position if _hammer3d != null else Vector3(5.6, 0.5, -1.6)
 
 ## 剩余命数 → 吹熄记命蜡烛
 func set_lives(lives: int) -> void:
@@ -506,6 +544,8 @@ func scene_report() -> Dictionary:
 		"all_static_no_shadow": _check_lights_static(),
 		"has_scale": _scale3d != null,
 		"has_bell": _bell3d != null,
+		"has_hammer": _hammer3d != null,
+		"hammer_world": hammer_world(),
 		"has_eyes": _eyes3d != null,
 		"has_life_candles": _life_candles != null,
 		"has_board_cards": _board_cards != null,
