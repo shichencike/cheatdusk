@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>黎善明夜 - 设备诊断</title>
+</head>
+<body style="background:#141414;color:#e8e8e8;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;font-size:16px;line-height:1.6">
+<h1 style="font-size:22px;margin:0 0 4px">黎善明夜 · 设备兼容性诊断</h1>
+<p style="color:#aaa;font-size:13px;margin-bottom:20px">此页检测你的设备能否运行 Godot Web 游戏。请把整页截图发给我。</p>
+<div id="verdict" style="padding:16px;border-radius:10px;font-size:18px;font-weight:bold;text-align:center;margin-bottom:18px">检测中…</div>
+<div id="r"></div>
+<script>
+var out=[];
+function add(k,v,ok){out.push({k:k,v:v,ok:ok});}
+(function(){
+  try{
+    var c=document.createElement('canvas');var gl=c.getContext('webgl2');
+    if(gl){
+      var dbg=gl.getExtension('WEBGL_debug_renderer_info');
+      var rend=dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?';
+      var ver=gl.getParameter(gl.VERSION);
+      add('WebGL 2.0','支持 · '+ver,true);
+      add('GPU 渲染器',rend,true);
+    }else{add('WebGL 2.0','不支持 / 创建失败',false);}
+  }catch(e){add('WebGL 2.0','检测异常: '+e.message,false);}
+})();
+(function(){
+  try{
+    var c=document.createElement('canvas');var gl=c.getContext('webgl')||c.getContext('experimental-webgl');
+    add('WebGL 1.0',gl?'支持':'不支持',!!gl);
+  }catch(e){add('WebGL 1.0','不支持',false);}
+})();
+(function(){
+  try{
+    var b=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,0x7b,0x0f,3,0,1,0]);
+    var ok=WebAssembly.validate(b);
+    add('WebAssembly SIMD',ok?'支持':'不支持',ok);
+  }catch(e){add('WebAssembly SIMD','检测失败',false);}
+})();
+try{add('WebAssembly 可用',typeof WebAssembly!=='undefined'?'支持':'不支持',typeof WebAssembly!=='undefined');}catch(e){}
+add('设备内存(deviceMemory)',navigator.deviceMemory?navigator.deviceMemory+' GB':'未报告',null);
+add('逻辑核心',navigator.hardwareConcurrency||'?',null);
+add('浏览器 UA',navigator.userAgent.slice(0,110),null);
+
+var box=document.getElementById('r');
+var webgl2=false;
+out.forEach(function(x){
+  if(x.k==='WebGL 2.0'&&x.ok===true)webgl2=true;
+  var d=document.createElement('div');
+  var bg=x.ok===false?'#5a1d1d':x.ok===true?'#1d5a2d':'#2b2b2b';
+  d.style.cssText='padding:10px 14px;margin:6px 0;border-radius:8px;font-size:15px;background:'+bg;
+  d.innerHTML='<b>'+x.k+'</b>: '+x.v;
+  document.body.appendChild(d);
+});
+var v=document.getElementById('verdict');
+if(webgl2){v.textContent='✅ WebGL2 可用 — 游戏理论上能运行';v.style.background='#1b3a1b';v.style.color='#9f9';}
+else{v.textContent='⚠️ WebGL2 不可用 — 这就是卡住的原因';v.style.background='#3a1b1b';v.style.color='#ff9a9a';}
+</script>
+</body>
+</html>
