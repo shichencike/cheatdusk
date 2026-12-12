@@ -11,7 +11,7 @@ permissions:
 
 env:
   GODOT_VERSION: "4.7.2"
-  EXPORT_NAME: "lishanmingye"
+  EXPORT_NAME: "cheatdusk"
 
 jobs:
   export:
@@ -57,12 +57,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-latest
-          name: 黎善明夜 · 最新构建（APK + exe）
+          name: cheatdusk · 最新构建（APK + exe）
           body: |
             自动构建产物（Godot 4.7.2）
 
-            - **Android**: `lishanmingye-debug.apk` — 手机/平板直接安装，横屏游玩
-            - **Windows**: `lishanmingye.exe` — 双击即玩
+            - **Android**: `cheatdusk-debug.apk` — 手机/平板直接安装，横屏游玩
+            - **Windows**: `cheatdusk.exe` — 双击即玩
 
             每次 source 分支更新会自动覆盖本 Release 的附件。
           files: |
