@@ -1,0 +1,755 @@
+extends Control
+## 第 1 章地图 —— 桌面展开地图纸 + 短划虚线路径 + 木刻节点 + 当前位置棋子。
+## 布局用 MapGraph.gen_layout（移植自 JS 分支已验证的 33 节点布局），非新造专名。
+## 铁律：只打磨第 1 章；走到章末瘟疫骑士 → 通关结算 → 回主菜单（不翻页）。
+## 存档：地图进度与牌组/背包一起写；读档恢复地图进度与玩家真实牌组。
+
+const MAP_W := 1000.0
+const MAP_H := 620.0
+const MapArt := preload("res://core/MapArt.gd")
+const TF := preload("res://core/TextureForge.gd")
+
+var _chapter: Dictionary = {}
+var _map: MapGraph = null
+var _map_area: Control = null
+var _status: Label = null
+var _weather_label: Label = null   # v0.88：顶栏本图天气名牌
+var _piece: Control = null          # 当前位置棋子（落在当前节点上，纯 2D 小兵自绘）
+var _paper: Control = null          # 地图纸（展开动画主体，自绘羊皮纸层）
+var _sheen: ColorRect = null        # 金光横扫层（展开动画）
+var _paths: Array = []              # 路径短划 Line2D（淡入动画）
+var _hud_nodes: Array = []          # 顶栏/状态栏（淡入动画）
+var _node_buttons: Dictionary = {}  # id -> Button
+var _clear_overlay: Control = null  # 通关结算层
+var _unfolding: bool = false        # 展开动画期间禁止点击
+var _walking: bool = false          # 棋子行走期间禁止点击（走到才算进入下一节点）
+
+# v0.76 阶段C：地图 3D 舞台（桌面+卷轴+立体棋子），2D 纸内容/节点按钮盖其上
+var _stage3d: Node3D = null
+var _use_3d_map: bool = true         # 一键回退：false 走纯 2D 地图
+const Stage3DUtil := preload("res://core/Stage3DUtil.gd")
+
+func _ready() -> void:
+	_chapter = MapGraph.chapter_one()
+	# 权威尺寸取 viewport（Web 下 canvas_items/expand 固定 1280×720，多端一致）
+	size = get_viewport_rect().size
+	_build_top()
+	_build_map_area()
+	_build_status()
+	_build_map()
+	_restore_progress()
+	# v0.88：恢复存档后再摇天气——读档沿用存档天气，新局才摇，本图所有战斗共用。
+	GameState.roll_map_weather()
+	_refresh()
+	if _use_3d_map:
+		call_deferred("_ensure_stage3d")
+	_play_unfold()
+	resized.connect(_on_resized)
+	get_viewport().size_changed.connect(_on_viewport_changed)
+
+## 延迟一帧挂 3D 地图舞台（Web 单线程下避开 PackedScene 嵌套实例化竞态）
+func _ensure_stage3d() -> void:
+	if not is_inside_tree() or _stage3d != null:
+		return
+	var packed := load("res://scenes/MapStage3D.tscn") as PackedScene
+	if packed == null:
+		_use_3d_map = false
+		return
+	_stage3d = packed.instantiate() as Node3D
+	if _stage3d == null:
+		_use_3d_map = false
+		return
+	_stage3d.name = "MapStage3D"
+	add_child(_stage3d)
+	move_child(_stage3d, 0)
+	# 纸面/按钮/路径让位：2D 纸内容改半透明，露出 3D 卷轴纸面
+	if _paper != null:
+		_paper.queue_redraw()
+	# 立体棋子落到当前节点；隐藏 2D 棋子避免重叠（纯 2D 回退时仍显示）
+	if _piece != null:
+		_piece.visible = false
+	_sync_pawn3d()
+	# CRT 后处理与战斗统一
+	var crt_script := load("res://core/CRTOverlay.gd") as GDScript
+	if crt_script != null:
+		var crt := crt_script.new(true, 0.28) as CanvasLayer
+		crt.name = "CRTOverlay"
+		add_child(crt)
+	_log_map("地图 3D 舞台已加载")
+
+func _log_map(msg: String) -> void:
+	var logger := get_node_or_null("/root/Logger")
+	if logger != null:
+		logger.call("write", "info", "map-screen", msg)
+	print("[map-screen] ", msg)
+
+## 把 2D 当前节点位置映射到 3D 纸面，移动立体棋子
+func _sync_pawn3d() -> void:
+	if _stage3d == null or _map == null:
+		return
+	var local := _map_to_local(_place(_map.current_id))
+	# 节点屏幕坐标 → 地图区域像素 → 3D 世界：用相机反投影
+	var screen := Vector2(local.x, local.y + 62.0)
+	var world := _screen_to_map_world(screen)
+	_stage3d.call("move_pawn", world)
+
+func _screen_to_map_world(screen: Vector2) -> Vector3:
+	if _stage3d == null:
+		return Vector3.ZERO
+	var cam: Camera3D = _stage3d.get("camera") as Camera3D
+	if cam == null:
+		return Vector3.ZERO
+	return Stage3DUtil.screen_to_world(screen, cam, 0.02)
+
+func _on_viewport_changed() -> void:
+	size = get_viewport_rect().size
+	_on_resized()
+
+func _on_resized() -> void:
+	if _map_area != null:
+		_map_area.position = Vector2(0, 62)
+		_map_area.size = Vector2(size.x, maxf(100.0, size.y - 132.0))
+		for id in _node_buttons.keys():
+			var btn: NodeIconButton = _node_buttons[id]
+			btn.position = _map_to_local(_place(id)) - btn.size * 0.5
+		if _piece != null:
+			var pl := _map_to_local(_place(_map.current_id))
+			_piece.position = pl - Vector2(40, 60)
+		_paper.queue_redraw()
+
+func _build_top() -> void:
+	var top := HBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_top = 12
+	top.offset_bottom = 56
+	top.offset_left = 20
+	add_child(top)
+	_hud_nodes.append(top)
+
+	var title := Label.new()
+	title.text = String(_chapter.get("name", "第一章"))
+	title.add_theme_font_size_override("font_size", 21)
+	title.add_theme_color_override("font_color", UIFactory.C_GREEN_HI)
+	top.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "　" + String(_chapter.get("subtitle", ""))
+	sub.add_theme_font_size_override("font_size", 15)
+	sub.add_theme_color_override("font_color", UIFactory.C_TEXT_DIM)
+	top.add_child(sub)
+
+	# v0.88 本图天气名牌：进地图即显示，提示"本图所有战斗（含首领）共用此天气"
+	var wname := String(GameState.map_weather.get("name", ""))
+	_weather_label = Label.new()
+	_weather_label.name = "WeatherLabel"
+	_weather_label.text = "天气 · %s" % (wname if not wname.is_empty() else "待定")
+	_weather_label.add_theme_font_size_override("font_size", 15)
+	_weather_label.add_theme_color_override("font_color", Color("8fd0e8"))
+	_weather_label.tooltip_text = String(GameState.map_weather.get("desc", ""))
+	top.add_child(_weather_label)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(spacer)
+
+	# 章节进度点（第 1 章高亮，其余锁定灰）——照 JS .pm-chapter-dots
+	var dots := HBoxContainer.new()
+	dots.add_theme_constant_override("separation", 8)
+	dots.alignment = BoxContainer.ALIGNMENT_CENTER
+	for i in range(5):
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(10, 10)
+		var ds := StyleBoxFlat.new()
+		ds.set_corner_radius_all(5)
+		ds.bg_color = Color("e8c14a") if i == 0 else Color("2b2824")
+		ds.border_color = Color("8a6c34") if i < 2 else Color("5a544c")
+		ds.set_border_width_all(1)
+		dot.add_theme_stylebox_override("panel", ds)
+		dots.add_child(dot)
+	top.add_child(dots)
+	var dot_gap := Control.new()
+	dot_gap.custom_minimum_size = Vector2(20, 0)
+	top.add_child(dot_gap)
+
+	var back := UIFactory.button("返回标题")
+	back.name = "BackButton"
+	back.custom_minimum_size = Vector2(130, 40)
+	back.pressed.connect(_on_back)
+	top.add_child(back)
+
+func _build_map_area() -> void:
+	_map_area = Control.new()
+	_map_area.name = "MapArea"
+	# 显式定位：顶栏 62px、底栏 70px。不用 offsets（PRESET_FULL_RECT 下 headless 会算出超大尺寸）
+	_map_area.position = Vector2(0, 62)
+	_map_area.size = Vector2(size.x, maxf(100.0, size.y - 132.0))
+	add_child(_map_area)
+	# 地图纸（自绘：羊皮纸 + 斑驳 + 松树 + 曲线虚线，跟随 _paper 展开动画）
+	_paper = MapCanvas.new()
+	_paper.name = "Paper"
+	_paper.host = self
+	_paper.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_area.add_child(_paper)
+	# 金光横扫层：斜向渐变色带，展开动画时从右扫到左。
+	_sheen = ColorRect.new()
+	_sheen.name = "Sheen"
+	_sheen.color = Color(1, 0.93, 0.72, 0.18)
+	_sheen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sheen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sheen.modulate.a = 0.0
+	_map_area.add_child(_sheen)
+
+## 地图纸自绘层：程序化羊皮纸 + 松树散布 + 贝塞尔虚线路径。
+## 通过 host 反查 MapScreen 的布局与章节主题，保持与节点按钮坐标一致。
+class MapCanvas extends Control:
+	var host: Node = null
+	func _draw() -> void:
+		if host == null:
+			return
+		var chapter: Dictionary = host.get("_chapter")
+		if chapter.is_empty():
+			return
+		var theme := String(chapter.get("theme", "plague"))
+		var paper := MapArt.paper_color(theme)
+		var leaf := MapArt.leaf_color(theme)
+		# 羊皮纸底（单张大纹理拉伸，避免平铺接缝；主题色调制）
+		var parch: Texture2D = TF.parchment(512, 512, 23)
+		# 3D 舞台下纸底半透明，让 3D 桌面/卷轴纸面透出；纯 2D 回退时不透明
+		var paper_alpha := 0.42 if host.get("_stage3d") != null else 1.0
+		paper.a = paper_alpha
+		draw_texture_rect(parch, Rect2(Vector2.ZERO, size), false, paper)
+		# 纸边虚线框（JS .pm-paper-edge）
+		var edge := Rect2(10, 10, size.x - 20, size.y - 20)
+		draw_rect(edge, Color(MapArt.PAPER_EDGE, 0.6), false, 2.0)
+		# 松树散布（固定伪随机，跟随纸尺寸缩放；t[0]/t[1] 是 0-100，先映射到 1000×620）
+		var sx := size.x / MAP_W
+		var sy := size.y / MAP_H
+		for t in MapArt.tree_positions(46):
+			var p := Vector2(float(t[0]) * 10.0 * sx, float(t[1]) * 6.2 * sy)
+			var sc := float(t[2]) * minf(sx, sy) * 1.05
+			MapArt.draw_pine(self, p, sc, leaf)
+		# 曲线虚线路径（贝塞尔，照 JS _pathCurve）
+		var layout: Array = chapter.get("layout", [])
+		for entry in layout:
+			var from := Vector2(float(entry[2]) / 100.0 * MAP_W, float(entry[3]) / 100.0 * MAP_H)
+			var a := Vector2(from.x * sx, from.y * sy)
+			for nid in entry[4]:
+				var to: Vector2 = host.call("_place", String(nid))
+				var b := Vector2(to.x / MAP_W * size.x, to.y / MAP_H * size.y)
+				var ctrl_map := MapArt.path_control(from, to)
+				var ctrl := Vector2(ctrl_map.x * sx, ctrl_map.y * sy)
+				MapArt.draw_dashed_curve(self, a, ctrl, b, Color("6a5a3a", 0.85))
+
+func _build_status() -> void:
+	_status = Label.new()
+	_status.name = "Status"
+	_status.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_status.offset_top = -52
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.add_theme_font_size_override("font_size", 16)
+	_status.add_theme_color_override("font_color", UIFactory.C_TEXT)
+	add_child(_status)
+	_hud_nodes.append(_status)
+
+func _build_map() -> void:
+	var logger := get_node_or_null("/root/Logger")
+	_map = MapGraph.new([_chapter], logger)
+	# 路径先画（下层），节点在上层。
+	_draw_paths(_chapter.get("layout", []))
+	for entry in _chapter.get("layout", []):
+		var id := String(entry[0])
+		var btn := NodeIconButton.new()
+		btn.name = "Node_" + id
+		btn.set_meta("node_id", id)
+		btn.pivot_offset = Vector2(23, 23)  # nodePop 以中心缩放
+		btn.pressed.connect(_on_node.bind(id))
+		_map_area.add_child(btn)
+		_node_buttons[id] = btn
+	# 当前位置棋子（纯 2D 立体小兵自绘）
+	_piece = PawnControl.new()
+	_piece.name = "Piece"
+	_piece.pivot_offset = Vector2(0, 20)
+	_piece.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_area.add_child(_piece)
+
+## 用中文单字做木刻节点图标——字体子集不含 ♟/✕/☠ 等符号会显示豆腐块。
+func _node_glyph(node_type: String) -> String:
+	match node_type:
+		"start": return "起"
+		"battle": return "战"
+		"elite": return "精"
+		"campfire": return "火"
+		"steam_room": return "汽"
+		"lightning": return "雷"
+		"magic_circle": return "阵"
+		"merchant": return "商"
+		"event": return "？"
+		"plague": return "疫"
+		"death": return "亡"
+		"famine": return "饥"
+		"war": return "兵"
+		"final_boss": return "暮"
+		_: return "？"
+
+func _place(id: String) -> Vector2:
+	for entry in _chapter.get("layout", []):
+		if String(entry[0]) == id:
+			return Vector2(float(entry[2]) / 100.0 * MAP_W, float(entry[3]) / 100.0 * MAP_H)
+	return Vector2.ZERO
+
+func _map_to_local(p: Vector2) -> Vector2:
+	var area := _map_area.size
+	return Vector2(p.x / MAP_W * area.x, p.y / MAP_H * area.y)
+
+func _draw_paths(layout: Array) -> void:
+	# 所有短划装进一个容器，展开时整体淡入（避免数百条各跑一个 Tween）。
+	var paths_root := Control.new()
+	paths_root.name = "PathsRoot"
+	paths_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	paths_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_area.add_child(paths_root)
+	_paths.append(paths_root)
+	for entry in layout:
+		var from := _map_to_local(_place(String(entry[0])))
+		for nid in entry[4]:
+			_make_dashed(from, _map_to_local(_place(String(nid))), paths_root)
+
+## Godot 4.x Line2D 无内建虚线；每条短划用一个独立 Line2D。
+func _make_dashed(from: Vector2, to: Vector2, host: Control = null) -> void:
+	var dir := to - from
+	var total := dir.length()
+	if total <= 0:
+		return
+	var unit := dir / total
+	var step := 12.0
+	var seg := 6.0
+	var t := 0.0
+	while t < total:
+		var line := Line2D.new()
+		line.width = 2.0
+		line.default_color = Color("8a6c34")
+		line.add_point(from + unit * t)
+		line.add_point(from + unit * mini(t + seg, total))
+		if host != null:
+			host.add_child(line)
+		else:
+			_map_area.add_child(line)
+		t += step
+
+func _refresh() -> void:
+	var cur := _map.current()
+	for id in _node_buttons.keys():
+		var btn: NodeIconButton = _node_buttons[id]
+		var node: Dictionary = _map._node(id)
+		var local := _map_to_local(_place(id))
+		btn.size = Vector2(50, 50)
+		btn.position = local - btn.size * 0.5
+		btn.icon_type = String(node.get("type", ""))
+		btn.label_text = String(node.get("label", ""))
+		btn.tooltip_text = btn.label_text
+		if id == _map.current_id:
+			btn.state = "current"
+		elif _map.is_reachable(id):
+			btn.state = "reachable"
+		elif _map.visited.has(id):
+			btn.state = "visited"
+		else:
+			btn.state = "locked"
+		btn.disabled = (id != _map.current_id and not _map.is_reachable(id))
+		btn.queue_redraw()
+	# 棋子落在当前节点上方（小兵自绘锚点在底部中心）
+	if _piece != null:
+		var pl := _map_to_local(_place(_map.current_id))
+		_piece.size = Vector2(80, 90)
+		_piece.position = pl - Vector2(40, 60)
+		if _stage3d != null:
+			_piece.visible = false
+	_sync_pawn3d()
+	# 状态栏
+	var label := String(cur.get("label", "起点"))
+	var node_type := String(cur.get("type", "start"))
+	var deck_n := GameState.card_count()
+	var bag_n := GameState.deck_editor.collection.size() if GameState.deck_editor != null else 0
+	_status.text = "当前：%s（%s） · 可达 %d · 牌组 %d · 背包 %d" % [
+		label, node_type, _map.reachable().size(), deck_n, bag_n]
+	# v0.88：天气名牌随本图天气同步（_build_top 时尚未摇天气，故在此刷新）
+	if _weather_label != null:
+		var wname := String(GameState.map_weather.get("name", ""))
+		_weather_label.text = "天气 · %s" % (wname if not wname.is_empty() else "待定")
+		_weather_label.tooltip_text = String(GameState.map_weather.get("desc", ""))
+
+## 进入地图的 2.5D 展开动画（照 JS UNFOLD_RECIPE 时序，总约1.6s）。
+## 展开期间禁用节点点击，播完恢复可达性；reduced-motion 由 FXDirector 内部降级。
+func _play_unfold() -> void:
+	var fx := get_node_or_null("/root/FXDirector")
+	if fx == null:
+		return
+	_unfolding = true
+	for id in _node_buttons.keys():
+		(_node_buttons[id] as Button).disabled = true
+	var node_list: Array = []
+	for id in _node_buttons.keys():
+		node_list.append(_node_buttons[id])
+	fx.call("unfold_map", {
+		"paper": _paper,
+		"sheen": _sheen,
+		"routes": _paths,
+		"nodes": node_list,
+		"piece": _piece,
+		"hud": _hud_nodes,
+	}, {"on_done": _on_unfold_done})
+
+func _on_unfold_done() -> void:
+	_unfolding = false
+	_sheen.modulate.a = 0.0
+	# 兜底：确保棋子/纸/节点动画结束后完全可见（某些平台 tween 帧驱动不稳）
+	if _paper != null:
+		_paper.modulate.a = 1.0
+		_paper.scale = Vector2.ONE
+	if _piece != null:
+		_piece.modulate.a = 1.0
+		_piece.scale = Vector2.ONE
+	_refresh()
+
+## 点节点：先让棋子沿路走过去，走到才真正进入节点（触发战斗/事件）。
+## 行走期间锁输入；途中不可点其它节点，避免重复触发。
+func _on_node(id: String) -> void:
+	if _unfolding or _walking:
+		return
+	if id == _map.current_id or not _map.is_reachable(id):
+		return
+	_walk_to(id)
+
+## 棋子从当前节点走到目标节点（纯 2D 位移 + 轻微抬升弹跳，无 3D）。
+## 沿路径直线插值；到位后恢复呼吸、锚定位置，再回调 _enter_node 进入节点。
+func _walk_to(id: String) -> void:
+	if _piece == null:
+		_enter_node(id)
+		return
+	_walking = true
+	var fx := get_node_or_null("/root/FXDirector")
+	if fx != null:
+		fx.call("set_loop", _piece, "pawnBreathe", false)
+	# 锁定全部节点点击
+	for nid in _node_buttons.keys():
+		(_node_buttons[nid] as Button).disabled = true
+	var start := _piece.position
+	var target := _map_to_local(_place(id)) - Vector2(40, 60)
+	var dist := start.distance_to(target)
+	var dur := clampf(dist / 560.0, 0.28, 0.85)  # 走得快但看得见
+	var arc := minf(18.0, dist * 0.06)
+	# 3D 棋子起点/终点（沿 3D 纸面走，带抬升弹跳）
+	var w_start: Vector3 = Vector3.ZERO
+	var w_end: Vector3 = Vector3.ZERO
+	if _stage3d != null:
+		w_start = _screen_to_map_world(start + Vector2(40, 60))
+		w_end = _screen_to_map_world(_map_to_local(_place(id)) + Vector2(0, 62))
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	# 水平位移 + 抛物线抬升；2D 棋子位置照旧更新（兼容 test_walk 与纯 2D 回退）
+	tw.tween_method(func(t: float):
+		var p := start.lerp(target, t)
+		p.y -= sin(t * PI) * arc
+		_piece.position = p
+		if _stage3d != null:
+			var w := w_start.lerp(w_end, t)
+			w.y = 0.02 + sin(t * PI) * arc * 0.012
+			_stage3d.call("move_pawn", w)
+	, 0.0, 1.0, dur)
+	tw.finished.connect(func():
+		_piece.position = target
+		if _stage3d != null:
+			_stage3d.call("move_pawn", w_end)
+		if fx != null:
+			fx.call("set_loop", _piece, "pawnBreathe", true)
+		_walking = false
+		_enter_node(id)
+	)
+
+## 真正进入节点（棋子到位后才调用）：改地图状态、写档、打开战斗/节点层。
+func _enter_node(id: String) -> void:
+	if not _map.enter(id):
+		_refresh()
+		return
+	_refresh()
+	_save_progress(id)
+	var node := _map.current()
+	var kind := String(node.get("kind", "event"))
+	var node_type := String(node.get("type", ""))
+	var label := String(node.get("label", ""))
+	match kind:
+		"boss", "final":
+			_open_battle(node_type, label, true)
+		"battle":
+			_open_battle(node_type, label, false)
+		"node", "event":
+			_open_node_screen(node_type, label)
+		_:
+			pass
+
+## 打开战斗覆盖层（地图内，免跨场景传参）。胜利/失败回调后回地图。
+## boss=瘟疫骑士即第 1 章结算；普通战斗胜利回地图并刷新写档。
+func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
+	var packed: PackedScene = load("res://scenes/BattleScreen.tscn")
+	if packed == null:
+		_toast("战斗场景加载失败")
+		return
+	var scr := packed.instantiate() as Control
+	if scr == null:
+		return
+	add_child(scr)
+	# 构建战斗：玩家牌组作抽牌堆，基础造物池作敌方牌堆
+	var player_deck: Array = []
+	if GameState.deck_editor != null:
+		for c in GameState.deck_editor.deck.cards:
+			var ci: CardInstance = c
+			player_deck.append(ci.template_id)
+	var enemy_deck := _enemy_deck_for(node_type, is_boss)
+	var boss_id := "plague" if is_boss else ""
+	# v0.71 黄昏的赌局：战斗内加注效果（叠加在难度三档之上）。
+	var initial_scale := int(GameState.effect("initial_scale", 0))
+	var candles := int(GameState.effect("candles", 2))
+	var hand_size := int(GameState.effect("hand_size", 5))
+	var start_bone := int(GameState.effect("start_bone", 0))
+	var energy_cap_delta := int(GameState.effect("energy_cap_delta", 0))
+	var opts := {
+		"main_deck": player_deck, "enemy_deck": enemy_deck,
+		# v0.88 地图级天气：普通战与首领战走同一入口，共用本图天气（不再每场随机）。
+		"weather": GameState.map_weather.duplicate(true), "difficulty": GameState.difficulty,
+		"hammer_enabled": true, "boss": boss_id,  # v0.70 用户拍板：锤子全章节可用
+		"scale": initial_scale, "player_candles": candles,
+		"hand_target": maxi(1, hand_size), "start_bone": start_bone,
+		"energy_cap_delta": energy_cap_delta,
+	}
+	var b := Battle.new(opts)
+	b.setup_first_turn()
+	# v0.89：地形卡横躺入场——原作第一章自然地形(树)/首领机制(树墩、金块)。
+	_place_battle_terrain(b, is_boss)
+	scr.call("setup", b)
+	if scr.has_signal("battle_over"):
+		scr.connect("battle_over", func(result: String): _on_battle_done(scr, result, is_boss))
+
+## v0.89 地形卡入场：原作第一章树/树墩/金块是横躺占格的中立障碍。
+## 普通战：约 40% 概率在敌方一个空格横躺大树；Boss 战：固定横躺树墩（呼应猎人地形）。
+## 都放敌方侧空格，避免挡玩家出牌（保持难度可控）；仅当该格为空才放。
+func _place_battle_terrain(b: Battle, is_boss: bool) -> void:
+	var terrain_id := ""
+	if is_boss:
+		terrain_id = "terrain_stump"
+	elif randi() % 10 < 4:
+		terrain_id = "terrain_fir"
+	if terrain_id.is_empty():
+		return
+	# 找一个空的敌方格（优先 1、2 号中间格）
+	for lane in [1, 2, 0, 3]:
+		if b.enemy_lanes[lane] == null:
+			if b.place_terrain(terrain_id, "enemy", lane):
+				return
+
+func _enemy_deck_for(node_type: String, is_boss: bool) -> Array:
+	# 敌方基础造物池（照搬 JS buildMainDeck 的普通造物，首领牌不入池）。
+	var pool := ["rat", "wolf", "viper", "skunk", "moth", "stag", "boar"]
+	if is_boss:
+		# 首领战：四骑士护驾，稍强；v0.90 加入捕兽夹（原作捕兽人 Boss 的陷阱）
+		pool = ["wolf", "stag", "boar", "raven", "golem", "leaping_trap"]
+	# v0.71 黄昏的赌局「全签战」：普通战斗也用首领级敌方卡池（不动敌人数值，只换卡池）。
+	if not is_boss and int(GameState.effect("enemy_pool_tier", 0)) > 0:
+		pool = ["wolf", "stag", "boar", "raven", "golem"]
+	var out: Array = []
+	for i in range(12):
+		out.append(pool[i % pool.size()])
+	return out
+
+func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
+	await get_tree().create_timer(1.4).timeout
+	if is_instance_valid(scr):
+		scr.queue_free()
+	if result == "win":
+		if is_boss:
+			_on_boss_cleared()
+		else:
+			_refresh()
+			_save_progress(_map.current_id)
+			_toast("战斗胜利！")
+	else:
+		_toast("战败——回到地图，可重新挑战")
+		_refresh()
+
+## 打开非战斗节点交互层（地图内覆盖，结算完刷新牌组/背包并写档）。
+func _open_node_screen(node_type: String, label: String) -> void:
+	var packed: PackedScene = load("res://scenes/NodeScreen.tscn")
+	if packed == null:
+		return
+	var layer := packed.instantiate() as Control
+	if layer == null:
+		return
+	layer.call("setup", node_type, label)
+	if layer.has_signal("node_finished"):
+		layer.connect("node_finished", _on_node_screen_done)
+	add_child(layer)
+
+func _on_node_screen_done() -> void:
+	_refresh()
+	_save_progress(_map.current_id)
+
+func _on_boss_cleared() -> void:
+	# 铁律：只打磨第 1 章——击败瘟疫骑士即通关结算，回主菜单，不翻页。
+	MetaStore.unlock_new_game()
+	# v0.71 黄昏的赌局：本局筹码达标则升级并解锁新条款/日志（跟随通关）。
+	var wager_level_up := false
+	if GameState.wager.meets_target():
+		wager_level_up = MetaStore.advance_wager_level()
+	var l := get_node_or_null("/root/Logger")
+	if l != null:
+		l.call("write", "info", "map", "第一章通关：击败瘟疫骑士，赌局筹码 %d/%d，升级=%s" % [
+			GameState.wager.total_cost(), GameState.wager.target(), str(wager_level_up)])
+	EventBus.chapter_completed.emit(0)
+	_show_clear(wager_level_up)
+
+func _show_clear(wager_level_up: bool = false) -> void:
+	_clear_overlay = Control.new()
+	_clear_overlay.name = "ClearOverlay"
+	_clear_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_clear_overlay)
+	var shade := ColorRect.new()
+	shade.color = Color(0.03, 0.04, 0.03, 0.92)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.add_child(center)
+	var panel := VBoxContainer.new()
+	panel.add_theme_constant_override("separation", 20)
+	panel.custom_minimum_size = Vector2(520, 0)
+	center.add_child(panel)
+	panel.add_child(UIFactory.title("第一章 · 雾沼　通关", 30))
+	panel.add_child(UIFactory.body_text("瘟疫骑士倒在腐水里。这一夜暂时安全了。", true))
+	var steps := _map.visited.size()
+	var boss := String(_chapter.get("boss", ""))
+	panel.add_child(UIFactory.body_text("走过节点 %d · 击败首领 %s" % [steps, boss], true))
+	if wager_level_up:
+		panel.add_child(UIFactory.body_text(
+			"赌局筹码达标（%d/%d）· 等级提升至 Lv%d，新条款已解锁。" % [
+				GameState.wager.total_cost(), GameState.wager.target(), MetaStore.get_wager_level()], true))
+	var back := UIFactory.button("返回主界面")
+	back.name = "ClearBackButton"
+	back.pressed.connect(_on_clear_back)
+	panel.add_child(back)
+
+func _on_clear_back() -> void:
+	GameState.return_to_menu()
+	SceneRouter.replace("start")
+
+func _toast(msg: String) -> void:
+	_status.text = msg
+
+# ---------- 存档 ----------
+func _save_progress(node_id: String) -> void:
+	var save := get_node_or_null("/root/SaveStore")
+	if save == null:
+		return
+	var loadout := GameState.deck_save_data()
+	var state := {
+		"run_mode": GameState.run_mode,
+		"player_name": GameState.player_name,
+		"difficulty": GameState.difficulty,
+		"side_deck": GameState.side_deck,
+		"chapter_index": _map.chapter_index,
+		"node_id": node_id,
+		"map": _map.serialize(),
+		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
+		"deck": loadout.get("deck", []),
+		"collection": loadout.get("collection", []),
+	}
+	var summary := {
+		"player_name": GameState.player_name, "difficulty": GameState.difficulty,
+		"chapter_index": _map.chapter_index, "node_id": node_id,
+		"card_count": GameState.card_count(),
+	}
+	save.call("write", "auto", state, summary)
+
+func _restore_progress() -> void:
+	var save := get_node_or_null("/root/SaveStore")
+	if save == null or not bool(save.call("has", "auto")):
+		return
+	var data: Dictionary = save.call("read", "auto")
+	var st: Dictionary = data.get("state", {})
+	var map_data: Dictionary = st.get("map", {})
+	if not map_data.is_empty():
+		_map.restore(map_data, [_chapter])
+	# v0.88：恢复本图天气，读档不换天
+	var weather_data: Variant = st.get("map_weather", null)
+	if typeof(weather_data) == TYPE_DICTIONARY and not (weather_data as Dictionary).is_empty():
+		GameState.map_weather = weather_data as Dictionary
+	# 用存档里可能的牌组覆盖（读档入口已恢复过一次，这里兜底一致）
+	if st.has("deck") or st.has("collection"):
+		GameState.deck_editor = DeckEditor.from_save({
+			"deck": st.get("deck", []), "collection": st.get("collection", []),
+		})
+
+func _on_back() -> void:
+	GameState.return_to_menu()
+	SceneRouter.replace("start")
+
+## 地图节点按钮：米色圆牌 + 木刻图标（替代中文单字），可达节点带脉冲光环。
+## 保留 Button 的 pressed 语义与节点动画缩放，绘制全在 _draw 内。
+class NodeIconButton extends Button:
+	var icon_type: String = "event"
+	var label_text: String = ""
+	var state: String = "locked"   # current / reachable / visited / locked
+	var _pulse: float = 0.0
+
+	func _ready() -> void:
+		flat = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		if state == "reachable":
+			_pulse += delta * 2.2
+			queue_redraw()
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var c := r.get_center()
+		var radius := mini(size.x, size.y) * 0.42
+		var dim := (state == "locked" or state == "visited")
+		# 可达脉冲光环
+		if state == "reachable":
+			var pr := radius + 6.0 + sin(_pulse) * 2.5
+			draw_arc(c, pr, 0.0, TAU, 24, Color("e8c14a", 0.55), 2.0)
+			draw_arc(c, pr + 3.0, 0.0, TAU, 24, Color("e8c14a", 0.25), 1.0)
+		MapArt.draw_node_icon(self, c, radius, _icon_key(icon_type), dim)
+		# 当前位置：金框高亮
+		if state == "current":
+			draw_arc(c, radius + 3.0, 0.0, TAU, 24, Color("ffcf7a", 0.95), 2.5)
+		# 可达/已访问的文字标签（JS：仅可达/已访问/首领显示）
+		if state == "reachable" or state == "visited" or icon_type.contains("boss") or icon_type == "final_boss":
+			if not label_text.is_empty():
+				var font: Font = ThemeDB.fallback_font
+				var fsz := 11
+				var tw := font.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+				var col := Color("7a2c12") if state == "reachable" else Color("5a5348", 0.6)
+				draw_string(font, Vector2(c.x - tw / 2.0, size.y - 2.0), label_text,
+					HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, col)
+
+	func _icon_key(t: String) -> String:
+		match t:
+			"battle": return "battle"
+			"elite": return "battle"
+			"campfire", "steam_room": return "campfire"
+			"lightning": return "lightning"
+			"magic_circle": return "magic_circle"
+			"merchant": return "merchant"
+			"event": return "event"
+			"start": return "start"
+			"boss", "plague", "death", "famine", "war", "final_boss": return "boss"
+			_: return "event"
+
+## 当前位置棋子：纯 2D 立体小兵自绘（FX 的掉落/呼吸动画作用于本节点）。
+class PawnControl extends Control:
+	func _draw() -> void:
+		# 底部中心锚点放在 size 内，避免绘制超出控件被裁剪
+		MapArt.draw_pawn(self, Vector2(size.x * 0.5, size.y - 30.0), 1.0)

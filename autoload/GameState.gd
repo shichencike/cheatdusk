@@ -1,0 +1,119 @@
+extends Node
+## 全局流程状态 —— 接替 JS 版 src/core/game.js 的流程/断章部分。
+## 只保留骨架契约：当前章节、断章开关、局面重置。具体战斗逻辑放 core/。
+
+const UNLOCKED_CHAPTERS: int = 1  # 铁律：只解锁第 1 章，其余断链
+
+var player_name: String = ""
+var difficulty: String = ""
+var side_deck: String = ""         # 开局流派（fuel/skeleton/bee），决定起手发卡，非战斗副牌堆
+var run_mode: String = ""          # "new" / "legacy"
+var chapter_index: int = 0
+
+## 地图级天气（本作原创机制，源自 JS 版 7 天气）：进每张地图前摇一次，
+## 本图所有战斗（含普通战与首领战）共用同一种天气；读档沿用不换天。
+## 空字典表示尚未摇（教学战在地图之前，此时为空）；由 roll_map_weather 填充。
+var map_weather: Dictionary = {}
+
+# 当前局面的牌组与背包（单一牌组20 + 背包60）。begin_run 时按流派生成。
+var deck_editor: DeckEditor = null
+var _starter: StarterDeck = StarterDeck.new()
+
+# 运行时印记注册表：启动时注册 SigilCatalog 的 45 条，供引雷池/魔法阵/事件显示名。
+var sigil_registry: SigilRegistry = SigilRegistry.new()
+
+# 黄昏的赌局：本局加注（勾选的条款与聚合效果）。叠加在难度三档之上的独立轴。
+var wager: WagerRun = WagerRun.new()
+
+# 新游戏流程中转：NewGameScreen 收集参数 → 赌局界面 → 确认后才 begin_run。
+# 这样赌局效果（背包上限/发卡）能在生成牌组前生效。
+var pending_name: String = ""
+var pending_difficulty: String = "normal"
+var pending_side: String = "fuel"
+
+## 查询本局某加注效果；未加注返回默认值。各系统统一走这里。
+func effect(key: String, default_value: Variant) -> Variant:
+	return wager.get_effect(key, default_value)
+
+## 设置本局加注（由 WagerScreen 确认时调用）。
+func set_wager(w: WagerRun) -> void:
+	wager = w if w != null else WagerRun.new()
+
+func _ready() -> void:
+	SigilCatalog.register_to(sigil_registry)
+	SigilEffects.install(sigil_registry)
+	Battle.configure_registry(sigil_registry)
+	reset_run()
+
+func reset_run() -> void:
+	player_name = ""
+	difficulty = ""
+	side_deck = ""
+	run_mode = ""
+	chapter_index = 0
+	map_weather = {}
+	deck_editor = null
+	wager = WagerRun.new()
+
+## 开始一局（新游戏/教学战共用）。记录玩家选择并按流派生成起手牌组。
+## side: 开局流派；它决定发什么卡，不再是战斗里抽牌的副牌堆。
+func begin_run(mode: String, name: String, diff: String, side: String) -> void:
+	run_mode = mode
+	player_name = name
+	difficulty = diff
+	side_deck = side
+	chapter_index = 0
+	# 按流派+难度生成起手牌组（奖励区分：难度越高稀有卡越少）
+	# 黄昏的赌局：加注效果在发卡前生效（薄囊压背包上限等）。
+	var bag_cap := int(wager.get_effect("collection_cap", 0))
+	if _starter.has_style(side):
+		deck_editor = _starter.build_editor(side, diff, bag_cap)
+	else:
+		deck_editor = DeckEditor.new()
+		if bag_cap > 0:
+			deck_editor.collection.capacity_override = bag_cap
+	# v0.95 黄昏赌局「灾祸」：加注后把一张灾祸塞进起手牌组。
+	# 牌组恒 20 张，故替换掉一张流派基础卡（灾祸取代它），不破坏原作牌组容量铁律。
+	if int(wager.get_effect("calamity_starter", 0)) > 0 and deck_editor != null:
+		if deck_editor.deck.is_full() and deck_editor.deck.size() > 0:
+			deck_editor.deck.remove_at(deck_editor.deck.size() - 1)
+		deck_editor.deck.add(CardInstance.new("calamity"))
+	var l := get_node_or_null("/root/Logger")
+	if l != null:
+		l.call("write", "info", "game", "开局: mode=%s name=%s diff=%s side=%s deck=%d bag=%d" % [
+			mode, name, diff, side, deck_editor.deck.size(), deck_editor.collection.size()])
+
+## 当前局面牌组的分层存档记录（未变更牌只存 id）。供写档调用。
+func deck_save_data() -> Dictionary:
+	if deck_editor == null:
+		return {"deck": [], "collection": []}
+	return deck_editor.to_save()
+
+func card_count() -> int:
+	return deck_editor.deck.size() if deck_editor != null else 0
+
+func can_advance() -> bool:
+	## 是否允许进入下一章。骨架阶段恒为 false（只解锁第 1 章）。
+	return chapter_index + 1 < UNLOCKED_CHAPTERS
+
+func enter_chapter(index: int) -> bool:
+	if index < 0 or index >= UNLOCKED_CHAPTERS:
+		return false
+	chapter_index = index
+	EventBus.chapter_entered.emit(index)
+	return true
+
+## 进地图前摇一次本图天气；已有（读档/重进）则沿用，不重复摇。
+## 教学战不调用本方法，保持独立的每场随机语义。
+func roll_map_weather() -> Dictionary:
+	if map_weather.is_empty():
+		map_weather = WeatherCatalog.roll()
+	return map_weather
+
+func map_weather_id() -> String:
+	return String(map_weather.get("id", "clear"))
+
+func return_to_menu() -> void:
+	## 通关/退出统一回主菜单，并清空局面。
+	reset_run()
+	EventBus.returned_to_menu.emit()

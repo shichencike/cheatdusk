@@ -1,0 +1,215 @@
+extends Node3D
+## v0.91：地图节点的 3D 舞台 —— 复用战斗工厂的暗黑木刻桌面，中央摆一件立体装置。
+## 引雷针 / 蒸汽水阀是真 3D 装置（程序化低模，原创）；交互面板是 2D 半透明浮层盖其上。
+## 只服务非战斗节点：引雷针、蒸汽水房（含篝火）、魔法阵、商人/事件。
+## 依据：战斗/地图均已 3D 舞台化，节点弹窗仍是纯 2D —— 用户要求"把它变为 3D"。
+
+const Factory := preload("res://core/Stage3DFactory.gd")
+const PerfGuard := preload("res://core/PerfGuard.gd")
+
+var camera: Camera3D = null
+var _device: Node3D = null          # 当前装置容器
+var _device_type: String = ""
+var _plaque: Node3D = null          # 当前受试立牌
+var _plaque_home: Transform3D = Transform3D.IDENTITY
+var _built: bool = false
+var _active_tweens: Array[Tween] = []   # 统一管理，切装置/退出时先 kill，避免 target 被释放后回调
+
+## 建一个受管理的 tween：播完自动从列表移除。
+func _mk_tween() -> Tween:
+	var tw := create_tween()
+	_active_tweens.append(tw)
+	tw.finished.connect(func():
+		var idx := _active_tweens.find(tw)
+		if idx >= 0:
+			_active_tweens.remove_at(idx)
+	)
+	return tw
+
+## 立即停掉全部动画（切装置/节点关闭时调用，避免 lambda 捕获已释放节点）。
+func _kill_tweens() -> void:
+	for tw in _active_tweens:
+		if is_instance_valid(tw):
+			tw.kill()
+	_active_tweens.clear()
+
+func _exit_tree() -> void:
+	_kill_tweens()
+
+func _ready() -> void:
+	build()
+
+func build() -> void:
+	if _built:
+		return
+	_built = true
+	PerfGuard.apply_fps_cap()
+	var fine := PerfGuard.show_fine_props()
+	# 透视相机：视线右偏（look_x=3.4），把中央装置投影到画面左半区，
+	# 右半区留给 2D 交互面板——左右分栏，3D 装置与面板都完整可见。
+	camera = Factory.make_perspective_camera(self, "NodeCamera", 5.6, 8.6, 46.0, -0.4, 3.4)
+	Factory.make_tabletop(self)
+	# 相机右偏后，默认后墙右缘露出浅色视口背景；补一面更宽更高的深色背景墙兜底。
+	Factory.make_box(self, Vector3(0.0, 7.0, -7.4), Vector3(68.0, 24.0, 0.3), Color("0b0705"))
+	Factory.make_brass_corners(self)
+	Factory.make_candle(self, Vector3(-4.6, 0.0, 2.4))
+	if fine:
+		Factory.make_candle(self, Vector3(4.6, 0.0, 2.2))
+	Factory.make_lights(self, Vector3(-4.6, 1.4, 2.4))
+	Factory.make_foliage(self)
+
+## 切换装置类型。type: lightning / steam_room / campfire / magic_circle / merchant / event。
+func set_node_type(type: String) -> void:
+	if not _built:
+		build()
+	_kill_tweens()  # 切装置前停掉旧装置上的动画，避免回调访问已释放节点
+	if _device != null:
+		_device.queue_free()
+		_device = null
+	_device_type = type
+	_plaque = null
+	var at := Vector3(0.0, 0.0, -0.3)
+	match type:
+		"lightning":
+			_device = Factory.make_lightning_rod(self, at, 1.25)
+		"steam_room", "campfire":
+			_device = Factory.make_steam_valve(self, at, 1.15)
+		"magic_circle":
+			_device = Factory.make_magic_circle(self, at, 1.35)
+		_:
+			_device = Factory.make_book(self, at, 1.6)
+	if _device != null and _device.has_meta("plaque"):
+		_plaque = _device.get_meta("plaque") as Node3D
+		if _plaque != null:
+			_plaque_home = _plaque.transform
+
+## 引雷演出：闪电逐段炸亮 + 放电球爆闪；destroyed 则立牌焦碎下沉。
+func play_strike(destroyed: bool) -> void:
+	if _device == null or _device_type != "lightning":
+		return
+	var bolts: Array = _device.get_meta("bolts") as Array if _device.has_meta("bolts") else []
+	var tip: MeshInstance3D = _device.get_meta("tip") as MeshInstance3D if _device.has_meta("tip") else null
+	var tw := _mk_tween()
+	# 闪电全段亮起再熄灭（两次闪，模拟雷击余光）
+	for seg in bolts:
+		if seg is MeshInstance3D:
+			(seg as MeshInstance3D).visible = true
+	tw.tween_interval(0.09)
+	if tip != null:
+		tw.tween_property(tip, "scale", Vector3(1.8, 1.8, 1.8), 0.06)
+		tw.tween_property(tip, "scale", Vector3.ONE, 0.22)
+	tw.tween_interval(0.08)
+	tw.tween_callback(func():
+		for seg in bolts:
+			if seg is MeshInstance3D and is_instance_valid(seg):
+				(seg as MeshInstance3D).visible = false
+	)
+	if destroyed:
+		_shatter_plaque()
+
+## 蒸汽演出：阀门轮转动 + 蒸汽球依次升腾；boom 则炉门爆亮 + 立牌炸碎。
+func play_steam(boom: bool) -> void:
+	if _device == null or (_device_type != "steam_room" and _device_type != "campfire"):
+		return
+	var wheel: Node3D = _device.get_meta("wheel") as Node3D if _device.has_meta("wheel") else null
+	var steam: Array = _device.get_meta("steam") as Array if _device.has_meta("steam") else []
+	var gauge: MeshInstance3D = _device.get_meta("gauge") as MeshInstance3D if _device.has_meta("gauge") else null
+	var glow: MeshInstance3D = _device.get_meta("glow") as MeshInstance3D if _device.has_meta("glow") else null
+	if wheel != null:
+		var tw := _mk_tween()
+		tw.tween_property(wheel, "rotation:z", wheel.rotation.z + TAU * (1.5 if boom else 0.7), 0.5).set_trans(Tween.TRANS_QUAD)
+	if gauge != null:
+		var tw2 := _mk_tween()
+		tw2.tween_property(gauge, "rotation:z", gauge.rotation.z + 0.5, 0.25)
+		tw2.tween_property(gauge, "rotation:z", gauge.rotation.z, 0.35)
+	if boom and glow != null:
+		var tw3 := _mk_tween()
+		tw3.tween_property(glow, "scale", Vector3(1.9, 1.0, 1.9), 0.08)
+		tw3.tween_property(glow, "scale", Vector3.ONE, 0.4)
+	for i in range(steam.size()):
+		var puff: MeshInstance3D = steam[i] as MeshInstance3D
+		if puff == null:
+			continue
+		var home: Vector3 = puff.position
+		puff.visible = true
+		puff.scale = Vector3.ONE * 0.4
+		var twp := _mk_tween()
+		twp.tween_interval(float(i) * 0.05)
+		twp.tween_property(puff, "position", home + Vector3(0, 1.2 + float(i) * 0.12, 0), 0.55)
+		twp.parallel().tween_property(puff, "scale", Vector3.ONE * (1.6 if boom else 1.1), 0.55)
+		twp.tween_callback(func():
+			if is_instance_valid(puff):
+				puff.visible = false
+		)
+	if boom:
+		_shatter_plaque()
+
+## 受试立牌焦碎/炸碎：下沉 + 旋转 + 缩没；重选造物后由 reset_plaque 复原。
+func _shatter_plaque() -> void:
+	if _plaque == null:
+		return
+	var tw := _mk_tween()
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(_plaque, "position:y", _plaque.position.y - 0.55, 0.45)
+	tw.parallel().tween_property(_plaque, "rotation:x", _plaque.rotation.x - 0.9, 0.45)
+	tw.parallel().tween_property(_plaque, "scale", Vector3(0.2, 0.2, 0.2), 0.45)
+
+## v0.94 魔法阵演出：三层符文环依次脉冲放大 + 水晶升腾爆亮；transferred=true 则供体立牌焦碎下沉。
+func play_magic(transferred: bool) -> void:
+	if _device == null or _device_type != "magic_circle":
+		return
+	var rings: Array = _device.get_meta("rings") as Array if _device.has_meta("rings") else []
+	var runes: Array = _device.get_meta("runes") as Array if _device.has_meta("runes") else []
+	var core: MeshInstance3D = _device.get_meta("core") as MeshInstance3D if _device.has_meta("core") else null
+	# 符文环由外到内依次脉冲（scale 放大再回落），符文刻度同步亮一下
+	for i in range(rings.size()):
+		var ring: MeshInstance3D = rings[i] as MeshInstance3D
+		if ring == null:
+			continue
+		var tw := _mk_tween()
+		tw.tween_interval(float(i) * 0.10)
+		tw.tween_property(ring, "scale", Vector3(1.10, 1.10, 1.10), 0.14)
+		tw.tween_property(ring, "scale", Vector3.ONE, 0.30)
+	for rune in runes:
+		if rune is MeshInstance3D:
+			var rt := _mk_tween()
+			rt.tween_property(rune, "scale", Vector3(1.4, 1.4, 1.4), 0.12)
+			rt.tween_property(rune, "scale", Vector3.ONE, 0.28)
+	# 悬浮水晶升腾 + 爆亮 + 回落
+	if core != null:
+		var home_y := core.position.y
+		var home_scale := core.scale
+		var twc := _mk_tween()
+		twc.tween_property(core, "position:y", home_y + 0.35, 0.28)
+		twc.parallel().tween_property(core, "scale", home_scale * 1.35, 0.28)
+		twc.tween_property(core, "position:y", home_y, 0.36)
+		twc.parallel().tween_property(core, "scale", home_scale, 0.36)
+	if transferred:
+		_shatter_plaque()
+
+func reset_plaque() -> void:
+	if _plaque == null:
+		return
+	_plaque.transform = _plaque_home
+	_plaque.visible = true
+
+func scene_report() -> Dictionary:
+	return {
+		"built": _built,
+		"has_camera": camera != null and camera.current,
+		"perspective": camera != null and camera.projection == Camera3D.PROJECTION_PERSPECTIVE,
+		"device_type": _device_type,
+		"has_device": _device != null,
+		"has_3d_bolts": _device_type == "lightning" and _device != null and _device.has_meta("bolts"),
+		"has_3d_wheel": (_device_type == "steam_room" or _device_type == "campfire") and _device != null and _device.has_meta("wheel"),
+		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
+		"has_plaque": _plaque != null,
+	}
+
+func _check_lights_static() -> bool:
+	for c in get_children():
+		if c is Light3D:
+			var l := c as Light3D
+			if l.shadow_enabled or l.light_bake_mode != Light3D.BAKE_STATIC:
+				return false
+	return true

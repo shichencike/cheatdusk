@@ -1,0 +1,7 @@
+[gd_resource type="Theme" load_steps=2 format=3 uid="uid://cdefaulttheme"]
+
+[ext_resource type="FontFile" uid="uid://dntk00ynm4vmw" path="res://data/fonts/NotoSansCJKsc-Regular.otf" id="1_font"]
+
+[resource]
+default_font = ExtResource("1_font")
+default_font_size = 20

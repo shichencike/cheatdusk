@@ -1,0 +1,42 @@
+; 黎善明夜 — Godot 4.7.2 项目配置
+; 骨架阶段：像素完美 2D + WebGL2 兼容渲染（已实证可在浏览器跑）
+
+config_version=5
+
+[application]
+config/name="黎善明夜"
+config/description="原创棋盘卡牌 Roguelike，机制内核参考《邪恶冥刻》第一章，全部表达原创。"
+run/main_scene="res://scenes/StartScreen.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+; 全局 Autoload —— 接替 JS 版的 signal.js / node.js / game.js 全局层
+[autoload]
+Logger="*res://autoload/Logger.gd"
+EventBus="*res://autoload/EventBus.gd"
+GameState="*res://autoload/GameState.gd"
+MetaStore="*res://autoload/MetaStore.gd"
+SaveStore="*res://autoload/SaveStore.gd"
+SceneRouter="*res://autoload/SceneRouter.gd"
+DialogueDirector="*res://autoload/DialogueDirector.gd"
+DialogueBox="*res://scenes/DialogueBox.gd"
+CrashGuard="*res://autoload/CrashGuard.gd"
+FXDirector="*res://autoload/FXDirector.gd"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[gui]
+theme/custom="res://data/default_theme.tres"
+
+[debug]
+
+settings/gdscript/always_track_call_stacks=true

@@ -1,0 +1,65 @@
+name: 导出 APK / exe
+
+# 公开仓库免费 CI：Godot 4.7.2 导出 Android debug APK + Windows exe
+on:
+  push:
+    branches: [source]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 用于创建 Release 并上传附件
+
+env:
+  GODOT_VERSION: "4.7.2"
+  EXPORT_NAME: "lishanmingye"
+
+jobs:
+  export:
+    name: 导出 Android + Windows
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.7.2
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 导入资源
+        run: godot --headless --path . --import 2>&1 | tail -5
+
+      - name: 导出 Android debug APK
+        run: |
+          mkdir -p build/android
+          godot --headless --path . --export-debug "Android" "build/android/${EXPORT_NAME}-debug.apk" 2>&1 | tail -8
+          ls -lh build/android/
+
+      - name: 导出 Windows exe
+        run: |
+          mkdir -p build/windows
+          godot --headless --path . --export-release "Windows Desktop" "build/windows/${EXPORT_NAME}.exe" 2>&1 | tail -8
+          ls -lh build/windows/
+
+      - name: 上传为 Actions 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: builds
+          path: |
+            build/android/*.apk
+            build/windows/*.exe
+          if-no-files-found: error
+
+      - name: 发布到 Release（公开可下载）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-latest
+          name: 黎善明夜 · 最新构建（APK + exe）
+          body: |
+            自动构建产物（Godot 4.7.2）
+
+            - **Android**: `lishanmingye-debug.apk` — 手机/平板直接安装，横屏游玩
+            - **Windows**: `lishanmingye.exe` — 双击即玩
+
+            每次 source 分支更新会自动覆盖本 Release 的附件。
+          files: |
+            build/android/*.apk
+            build/windows/*.exe
+          fail_on_unmatched_files: true

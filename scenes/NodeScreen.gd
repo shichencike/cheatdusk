@@ -1,0 +1,326 @@
+extends Control
+## 地图非战斗节点交互界面 —— 覆盖在地图之上的一层，由 MapScreen 实例化。
+## 四类节点：蒸汽水房（选牌+二选一）/ 引雷针（选牌+引雷）/ 魔法阵（选供体+受体）/ 商人事件（对话结算）。
+## 逻辑走 core/NodeEvents.gd（已验证数值），视觉走 UIFactory + FXDirector，文本用内联浮字。
+## 结算后回调 MapScreen 刷新牌组/背包并写档；本层不直接碰存档。
+
+signal node_finished()   # 结算完成、玩家关闭 → 通知地图刷新
+
+var _node_type: String = ""
+var _node_label: String = ""
+var _events: NodeEvents = null
+var _editor: DeckEditor = null
+var _panel: VBoxContainer = null
+var _box: PanelContainer = null
+var _shade: ColorRect = null
+var _message: Label = null
+var _fx: Node = null
+
+# v0.91：节点 3D 舞台（复用战斗/地图的暗黑木刻桌面，中央立体装置）
+var _stage3d: Node3D = null
+var _use_3d: bool = true
+
+func setup(node_type: String, node_label: String) -> void:
+	# 只存参数；节点入树前不能 get_node 绝对路径，也不宜构造依赖场景树的逻辑。
+	_node_type = node_type
+	_node_label = node_label
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_editor = GameState.deck_editor
+	var logger := get_node_or_null("/root/Logger")
+	_events = NodeEvents.new(_editor, GameState.sigil_registry, Callable(), logger)
+	_fx = get_node_or_null("/root/FXDirector")
+	if _use_3d:
+		call_deferred("_ensure_stage3d")
+	_build_shell()
+	match _node_type:
+		"steam_room", "campfire":
+			_build_steam()
+		"lightning":
+			_build_lightning()
+		"magic_circle":
+			_build_magic()
+		"merchant", "event":
+			_build_event()
+		_:
+			_build_event()
+
+## v0.91：延迟一帧挂 3D 节点舞台（Web 单线程避开嵌套实例化竞态），并让 2D 面板半透明叠加。
+func _ensure_stage3d() -> void:
+	if not is_inside_tree() or _stage3d != null:
+		return
+	var packed := load("res://scenes/NodeStage3D.tscn") as PackedScene
+	if packed == null:
+		_use_3d = false
+		return
+	_stage3d = packed.instantiate() as Node3D
+	if _stage3d == null:
+		_use_3d = false
+		return
+	_stage3d.name = "NodeStage3D"
+	add_child(_stage3d)
+	move_child(_stage3d, 0)
+	if _stage3d.has_method("set_node_type"):
+		_stage3d.call("set_node_type", _node_type)
+	# CRT 后处理与战斗/地图统一
+	var crt_script := load("res://core/CRTOverlay.gd") as GDScript
+	if crt_script != null:
+		var crt := crt_script.new(true, 0.22) as CanvasLayer
+		crt.name = "CRTOverlay"
+		add_child(crt)
+	# 舞台加载后面板/遮罩改半透明，露出 3D 装置
+	if _shade != null:
+		_shade.color = Color(0.02, 0.03, 0.02, 0.42)
+	if _box != null:
+		_box.modulate = Color(1, 1, 1, 0.92)
+
+func _build_shell() -> void:
+	var shade := ColorRect.new()
+	# v0.91：3D 舞台透出来——遮罩降到 0.42（纯 2D 回退仍 0.82 保持可读）
+	shade.color = Color(0.02, 0.03, 0.02, 0.42 if _stage3d != null else 0.82)
+	shade.name = "Shade"
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(shade)
+	_shade = shade
+	# v0.91：左右分栏——左半屏展示 3D 装置，右半屏是交互面板（3D 相机视线已右偏）。
+	var layout := HBoxContainer.new()
+	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layout.add_theme_constant_override("separation", 0)
+	add_child(layout)
+	var left_space := Control.new()
+	left_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(left_space)
+	var right_slot := CenterContainer.new()
+	right_slot.custom_minimum_size = Vector2(600, 0)
+	layout.add_child(right_slot)
+	var box := PanelContainer.new()
+	box.name = "PanelBox"
+	right_slot.add_child(box)
+	_box = box
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UIFactory.C_PANEL
+	sb.border_color = UIFactory.C_BORDER
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 36
+	sb.content_margin_right = 36
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	sb.shadow_color = Color(0, 0, 0, 0.7)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0, 4)
+	box.add_theme_stylebox_override("panel", sb)
+	_panel = VBoxContainer.new()
+	_panel.name = "Panel"
+	_panel.add_theme_constant_override("separation", 14)
+	_panel.custom_minimum_size = Vector2(520, 0)
+	box.add_child(_panel)
+
+func _head(title: String, subtitle: String) -> void:
+	_panel.add_child(UIFactory.title(title, 27))
+	_panel.add_child(UIFactory.body_text(subtitle, true))
+
+func _add_message() -> void:
+	_message = Label.new()
+	_message.name = "Message"
+	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_message.custom_minimum_size = Vector2(480, 0)
+	_message.add_theme_font_size_override("font_size", 17)
+	_message.add_theme_color_override("font_color", UIFactory.C_GREEN_HI)
+	_panel.add_child(_message)
+
+func _say(text: String) -> void:
+	if _message != null:
+		_message.text = text
+
+# ---------- 卡牌选择列表 ----------
+## 列出牌组/背包里带印记或全部卡，点选回调 on_pick(pool, index)。
+func _card_picker(on_pick: Callable, only_with_sigils: bool = false, exclude_boss: bool = false) -> void:
+	var host := VBoxContainer.new()
+	host.add_theme_constant_override("separation", 4)
+	var scroll := ScrollContainer.new()
+	# v0.91：右侧竖列布局，列表高度适配整屏（可滚动，不损失可选卡）。
+	scroll.custom_minimum_size = Vector2(500, 260)
+	scroll.add_child(host)
+	_panel.add_child(scroll)
+	var shown := 0
+	for pool in ["deck", "collection"]:
+		var arr: Array = (_editor.deck.cards if pool == "deck" else _editor.collection.cards)
+		for i in range(arr.size()):
+			var card: CardInstance = arr[i]
+			if only_with_sigils and card.sigils.count() == 0:
+				continue
+			if exclude_boss and not String(card.boss).is_empty():
+				continue   # v0.95 魔法阵：首领牌不可承接/转移印记，直接不列出
+			var label := "%s · %s · 攻%d 血%d" % [
+				("牌组" if pool == "deck" else "背包"),
+				_events.card_display_name(card), card.attack, card.health]
+			if card.sigils.count() > 0:
+				var names: Array = []
+				for sid in card.sigils.all():
+					names.append(SigilCatalog.display_name(GameState.sigil_registry, String(sid)))
+				label += " · 印[%s]" % ", ".join(PackedStringArray(names))
+			var btn := UIFactory.button(label)
+			btn.custom_minimum_size = Vector2(0, 40)
+			btn.pressed.connect(on_pick.bind(pool, i))
+			host.add_child(btn)
+			shown += 1
+	if shown == 0:
+		host.add_child(UIFactory.body_text("（无可用卡牌）", true))
+
+func _clear_panel() -> void:
+	for c in _panel.get_children():
+		c.queue_free()
+	_message = null
+
+# ---------- 蒸汽水房 ----------
+func _build_steam() -> void:
+	_head("蒸汽水房", "选一张造物浸泡强化：首次安全，之后蒸汽老化有炸毁风险。")
+	var pick_lbl := UIFactory.body_text("点击选中一张造物，再选强化方向：")
+	_panel.add_child(pick_lbl)
+	_card_picker(_on_steam_pick)
+	_add_message()
+	_say("提示：第 1 次浸泡必定成功；第 2 次起炸率 22.5% / 45% / 67.5% 递增。")
+	var btn := UIFactory.button("放弃离开")
+	btn.pressed.connect(_close)
+	_panel.add_child(btn)
+
+var _steam_pool: String = ""
+var _steam_index: int = -1
+
+func _on_steam_pick(pool: String, index: int) -> void:
+	_steam_pool = pool
+	_steam_index = index
+	_clear_panel()
+	_head("蒸汽水房", "选择强化方向 —— 浸泡有老化风险。")
+	var card := _events._get_card(pool, index)
+	_add_message()
+	_say("已选 %s。选 +1 攻击 或 +2 生命。" % (_events.card_display_name(card) if card != null else "造物"))
+	var choices := UIFactory.choice_group(["attack", "health"], {"attack": "+1 攻击", "health": "+2 生命"}, "attack")
+	_panel.add_child(choices[0])
+	var buttons: Dictionary = choices[1]
+	buttons["attack"].pressed.connect(_do_steam.bind("attack"))
+	buttons["health"].pressed.connect(_do_steam.bind("health"))
+	var back := UIFactory.button("重选造物")
+	back.pressed.connect(_build_steam)
+	_panel.add_child(back)
+
+func _do_steam(choice: String) -> void:
+	var risk_bonus := float(GameState.effect("node_risk_bonus", 0.0))
+	var r: Dictionary = _events.steam_soak(_steam_pool, _steam_index, choice, GameState.difficulty, risk_bonus)
+	_clear_panel()
+	_head("蒸汽水房", "浸泡结果")
+	_add_message()
+	if r["boom"]:
+		_say("蒸汽压力过载！%s 在爆炸中被炸毁，永远离开了牌组。" % String(r["card_name"]))
+		if _fx != null:
+			_fx.call("pulse", self, "flameBurst")
+		_play_3d("play_steam", true)
+	else:
+		var delta := "+1 攻击" if choice == "attack" else "+2 生命"
+		_say("%s 强化完成：%s。（当前 攻%d 血%d）" % [
+			String(r["card_name"]), delta, int(r["attack"]), int(r["health"])])
+		if _fx != null:
+			_fx.call("pulse", self, "haloPulse")
+		_play_3d("play_steam", false)
+	_add_close_button()
+
+# ---------- 引雷针 ----------
+func _build_lightning() -> void:
+	_head("引雷针", "闪电劈向造物：扛过去随机得一个印记，没扛住灰飞烟灭。看运气，不看血量。")
+	_panel.add_child(UIFactory.body_text("点击选中一张造物引雷："))
+	_card_picker(_on_lightning_pick)
+	_add_message()
+	_say("毁灭率逐次递增：0% → 25% → 50% → 75%，最多引雷 4 次；难度不影响闪电。")
+	var btn := UIFactory.button("放弃离开")
+	btn.pressed.connect(_close)
+	_panel.add_child(btn)
+
+func _on_lightning_pick(pool: String, index: int) -> void:
+	var r: Dictionary = _events.lightning_strike(pool, index)
+	_clear_panel()
+	_head("引雷针", "雷击结果")
+	_add_message()
+	if r["destroyed"]:
+		_say("一道焦雷劈下——%s 灰飞烟灭，永远离开了牌组。" % String(r["card_name"]))
+		if _fx != null:
+			_fx.call("pulse", self, "strike")
+		_play_3d("play_strike", true)
+	else:
+		if String(r["sigil"]) != "":
+			_say("%s 扛住了雷击，获得印记【%s】。" % [String(r["card_name"]), String(r["sigil_name"])])
+		else:
+			_say("%s 扛住了雷击，但已有的印记已满，未能获得新印记。" % String(r["card_name"]))
+		if _fx != null:
+			_fx.call("pulse", self, "scaleWarn")
+		_play_3d("play_strike", false)
+	_add_close_button()
+
+## v0.91：把动画调用转发到 3D 舞台（舞台缺席时静默，纯 2D 回退照常）。
+func _play_3d(method: String, arg: bool) -> void:
+	if _stage3d != null and _stage3d.has_method(method):
+		_stage3d.call(method, arg)
+
+# ---------- 魔法阵 ----------
+func _build_magic() -> void:
+	_head("魔法阵", "献祭一张带印记的供体，把它全部印记刻到受体上。供体永久离开牌组。")
+	_panel.add_child(UIFactory.body_text("第 1 步：点击选供体（须带印记）"))
+	_card_picker(_on_magic_donor, true, true)
+	_add_message()
+	_say("受体最多接受 2 次转移；供体印记一次性全转。")
+	var btn := UIFactory.button("放弃离开")
+	btn.pressed.connect(_close)
+	_panel.add_child(btn)
+
+var _donor_pool: String = ""
+var _donor_index: int = -1
+
+func _on_magic_donor(pool: String, index: int) -> void:
+	_donor_pool = pool
+	_donor_index = index
+	_clear_panel()
+	_head("魔法阵", "第 2 步：点击选受体")
+	_panel.add_child(UIFactory.body_text("把供体的全部印记刻到这张卡上："))
+	_card_picker(_on_magic_receiver, false, true)
+	_add_message()
+	var card := _events._get_card(pool, index)
+	_say("供体：%s（将永久离组）" % (_events.card_display_name(card) if card != null else ""))
+
+func _on_magic_receiver(pool: String, index: int) -> void:
+	var r: Dictionary = _events.magic_transfer(_donor_pool, _donor_index, pool, index)
+	_clear_panel()
+	_head("魔法阵", "转移结果")
+	_add_message()
+	if r["ok"]:
+		var names := ", ".join(PackedStringArray(r["moved_names"]))
+		_say("献祭 %s，将印记【%s】刻到 %s 上（已接受 %d 次转移）。" % [
+			String(r["donor_name"]), names, String(r["receiver_name"]), int(r["receiver_transfer_count"])])
+		if _fx != null:
+			_fx.call("pulse", self, "haloPulse")
+		_play_3d("play_magic", true)   # v0.94：3D 法阵脉冲 + 供体立牌焦碎下沉
+	else:
+		_say("转移失败：%s" % String(r["reason"]))
+	_add_close_button()
+
+# ---------- 商人 / 事件 ----------
+func _build_event() -> void:
+	_head("路遇" if _node_type == "event" else "商人", "（点击继续）")
+	var r: Dictionary = _events.resolve_event(_node_type, GameState.side_deck)
+	_add_message()
+	_say(String(r["text"]))
+	if _fx != null:
+		_fx.call("pulse", self, "toastIn")
+	_add_close_button()
+
+# ---------- 关闭 ----------
+func _add_close_button() -> void:
+	var btn := UIFactory.button("返回地图")
+	btn.name = "DoneButton"
+	btn.pressed.connect(_close)
+	_panel.add_child(btn)
+
+func _close() -> void:
+	node_finished.emit()
+	queue_free()

@@ -1,0 +1,132 @@
+[gd_scene load_steps=2 format=3 uid="uid://cstartscreen"]
+
+[ext_resource type="Script" path="res://scenes/StartScreen.gd" id="1_start"]
+[ext_resource type="Script" path="res://core/CardBurn.gd" id="2_burn"]
+
+[node name="StartScreen" type="Control"]
+layout_mode=3
+anchors_preset=15
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+grow_vertical=2
+script = ExtResource("1_start")
+
+[node name="Background" type="TextureRect" parent="."]
+layout_mode=1
+anchors_preset=15
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+grow_vertical=2
+stretch_mode=6
+mouse_filter=2
+
+[node name="TopShade" type="ColorRect" parent="."]
+layout_mode=1
+anchors_preset=10
+anchor_right=1.0
+grow_horizontal=2
+color=Color(0, 0, 0, 0.55)
+mouse_filter=2
+
+[node name="GameName" type="Label" parent="TopShade"]
+layout_mode=1
+anchors_preset=10
+anchor_right=1.0
+grow_horizontal=2
+offset_top=22.0
+offset_bottom=54.0
+text="黎 善 明 夜"
+horizontal_alignment=1
+vertical_alignment=1
+theme_override_font_sizes/font_size=30
+theme_override_colors/font_color=Color(0.949, 0.812, 0.478, 1)
+theme_override_colors/font_outline_color=Color(0.04, 0.03, 0.02, 0.9)
+theme_override_constants/outline_size=4
+
+[node name="FlameHot" type="Control" parent="."]
+layout_mode=1
+offset_left=500.0
+offset_top=300.0
+offset_right=596.0
+offset_bottom=420.0
+mouse_filter=2
+
+[node name="Stage" type="Control" parent="."]
+layout_mode=1
+anchors_preset=15
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+grow_vertical=2
+
+[node name="ContinueLabel" type="Label" parent="Stage"]
+layout_mode=1
+anchors_preset=12
+anchor_top=1.0
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+offset_top=-150.0
+offset_bottom=-118.0
+text="– 继续 –"
+horizontal_alignment=1
+theme_override_font_sizes/font_size=16
+
+[node name="IconRow" type="HBoxContainer" parent="Stage"]
+layout_mode=1
+anchors_preset=12
+anchor_top=1.0
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+offset_left=0.0
+offset_top=-112.0
+offset_right=0.0
+offset_bottom=-46.0
+alignment=1
+theme_override_constants/separation=12
+
+[node name="DragGhost" type="TextureRect" parent="."]
+layout_mode=1
+offset_left=0.0
+offset_top=0.0
+offset_right=46.0
+offset_bottom=66.0
+stretch_mode=5
+mouse_filter=2
+visible=false
+
+[node name="CardBurn" type="Control" parent="."]
+layout_mode=1
+offset_left=0.0
+offset_top=0.0
+offset_right=46.0
+offset_bottom=66.0
+mouse_filter=2
+script = ExtResource("2_burn")
+
+[node name="FlameFx" type="ColorRect" parent="."]
+layout_mode=1
+offset_left=0.0
+offset_top=0.0
+offset_right=120.0
+offset_bottom=120.0
+color=Color(1, 0.6, 0.2, 0)
+mouse_filter=2
+visible=false
+
+[node name="Toast" type="Label" parent="."]
+layout_mode=1
+anchors_preset=12
+anchor_top=1.0
+anchor_right=1.0
+anchor_bottom=1.0
+grow_horizontal=2
+offset_top=-40.0
+offset_bottom=-12.0
+text=""
+horizontal_alignment=1
+theme_override_font_sizes/font_size=15
+mouse_filter=2
