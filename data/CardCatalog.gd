@@ -78,10 +78,10 @@ static func all() -> Array:
 			"狂暴：击败敌方造物永久 +2 攻（本场）；击伤敌方造物 +1 临时攻（回合末消散）。"),
 		_boss_card("boss_plague", "瘟疫", null, 1, 3, ["black_plague", "partner"], "legendary", "plague",
 			"黑死病 + 伙伴（按携带者种族召唤一只同族造物；无族则随机择族召唤）。"),
-		# v0.110 死亡牌改为普通手牌造物（不再是不站场的道具），
-		# 这样它锻造出的攻/血才真正上场、被攻击受伤、战后永久保留战伤（血尽化虚无）。
+		# v0.112 恢复用户原机制：首领牌是不可站场的道具牌——指定目标攻击，
+		# 伤害=1+本场造物死亡数。禁止进入魔法阵与蒸汽水房（见 NodeScreen._card_picker 的 exclude_boss）。
 		_boss_card("boss_death", "归墟", null, 0, 0, ["consume"], "legendary", "death",
-			"归墟：可站上棋盘的手牌造物，携带铭刻时选定的攻/血；战斗中受的伤永久留下，血尽化为虚无。"),
+			"任意造物死亡伤害 +1（初始 1）；使用时指定目标攻击。", "item"),
 		_boss_card("boss_famine", "饥荒", null, 3, 4, ["hunger", "invalid"], "legendary", "famine",
 			"手中仅此牌时可打出。饥饿 + 无效。"),
 		# v0.97 移除命运之骰（道具牌），道具系统重构见 ItemCatalog。

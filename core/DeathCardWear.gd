@@ -1,6 +1,8 @@
 class_name DeathCardWear
 extends RefCounted
 ## v0.110 死亡牌「破碎风格 + 永久损伤棘轮 + 虚无」核心逻辑（纯逻辑，确定性可测）。
+## 【v0.112 注】首领牌已恢复 item 道具身份、不站场，故"永久损伤棘轮"在现行机制下不触发
+##   （deathcard_vitals 账本为空）；ratchet/battle_entry/apply_report 等纯函数保留以备用，破碎视觉仍生效。
 ##
 ## 用户命题三条：
 ##  ① 死亡牌比原作更逆天——因为已经死过一次，卡面要有「破碎风格」。

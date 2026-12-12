@@ -61,15 +61,21 @@ func _remove_card(pool: String, index: int) -> bool:
 		return _editor.deck.remove_at(index) != null
 	return _editor.collection.remove_at(index) != null
 
-## 蒸汽水房：+1 攻 或 +2 血；首次安全，第 2 次起按概率炸掉整张牌。
-## choice: "attack" | "health"。返回结算结果字典。
-func steam_soak(pool: String, index: int, choice: String, difficulty: String = "normal", risk_bonus: float = 0.0) -> Dictionary:
+## 蒸汽水房：随机 +1 攻 或 +2 血；首次安全，第 2 次起按概率炸掉整张牌。
+## v0.112：强化方向不再由玩家自选，改为系统每次随机二选一（用户拍板"每次加的时候随机")。
+## choice: "random"(游戏默认, 内部掷骰) | "attack" | "health"(显式, 供确定性测试)。
+## 方向掷骰与爆炸掷骰分开：仅 random 分支多消耗一次 _roll，显式 choice 的 rng 序列不变。
+func steam_soak(pool: String, index: int, choice: String = "random", difficulty: String = "normal", risk_bonus: float = 0.0) -> Dictionary:
 	var card := _get_card(pool, index)
 	if card == null:
 		return {"ok": false, "reason": "没有这张牌"}
 	var soak := card.soak_count
 	card.soak_count = soak + 1
-	if choice == "health":
+	# v0.112 随机方向：0.5 概率 +1 攻 / +2 血
+	var resolved := choice
+	if choice == "random":
+		resolved = "attack" if _roll() < 0.5 else "health"
+	if resolved == "health":
 		card.health += 2
 	else:
 		card.attack += 1
@@ -85,9 +91,9 @@ func steam_soak(pool: String, index: int, choice: String, difficulty: String = "
 	if boom:
 		destroyed = _remove_card(pool, index)
 	_log("info", "蒸汽水房：%s 第 %d 次 soak=%s 炸率=%.3f 爆炸=%s" % [
-		card_display_name(card), soak + 1, choice, chance, str(boom)])
+		card_display_name(card), soak + 1, resolved, chance, str(boom)])
 	return {
-		"ok": true, "choice": choice, "boom": boom, "destroyed": destroyed,
+		"ok": true, "choice": resolved, "boom": boom, "destroyed": destroyed,
 		"soak_count": soak + 1, "chance": chance, "card_name": card_display_name(card),
 		"attack": card.attack, "health": card.health,
 	}

@@ -180,12 +180,12 @@ func _clear_panel() -> void:
 
 # ---------- 蒸汽水房 ----------
 func _build_steam() -> void:
-	_head("蒸汽水房", "选一张造物浸泡强化：首次安全，之后蒸汽老化有炸毁风险。")
-	var pick_lbl := UIFactory.body_text("点击选中一张造物，再选强化方向：")
+	_head("蒸汽水房", "选一张造物浸泡强化：随机 +1 攻 或 +2 血；首次安全，之后有炸毁风险。")
+	var pick_lbl := UIFactory.body_text("点击选中一张造物浸泡（强化方向随机，不可自选）：")
 	_panel.add_child(pick_lbl)
-	_card_picker(_on_steam_pick)
+	_card_picker(_on_steam_pick, false, true)  # v0.112：首领牌归墟不可进蒸汽水房
 	_add_message()
-	_say("提示：第 1 次浸泡必定成功；第 2 次起炸率 22.5% / 45% / 67.5% 递增。")
+	_say("提示：强化方向由蒸汽随机决定（+1 攻 / +2 血）；第 1 次必成，第 2 次起炸率 22.5% / 45% / 67.5% 递增。首领牌不可浸泡。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
@@ -194,25 +194,12 @@ var _steam_pool: String = ""
 var _steam_index: int = -1
 
 func _on_steam_pick(pool: String, index: int) -> void:
-	_steam_pool = pool
-	_steam_index = index
-	_clear_panel()
-	_head("蒸汽水房", "选择强化方向 —— 浸泡有老化风险。")
-	var card := _events._get_card(pool, index)
-	_add_message()
-	_say("已选 %s。选 +1 攻击 或 +2 生命。" % (_events.card_display_name(card) if card != null else "造物"))
-	var choices := UIFactory.choice_group(["attack", "health"], {"attack": "+1 攻击", "health": "+2 生命"}, "attack")
-	_panel.add_child(choices[0])
-	var buttons: Dictionary = choices[1]
-	buttons["attack"].pressed.connect(_do_steam.bind("attack"))
-	buttons["health"].pressed.connect(_do_steam.bind("health"))
-	var back := UIFactory.button("重选造物")
-	back.pressed.connect(_build_steam)
-	_panel.add_child(back)
+	# v0.112：不再让玩家二选一，选牌即随机强化（方向由 NodeEvents.steam_soak 掷骰）
+	_do_steam(pool, index)
 
-func _do_steam(choice: String) -> void:
+func _do_steam(pool: String, index: int) -> void:
 	var risk_bonus := float(GameState.effect("node_risk_bonus", 0.0))
-	var r: Dictionary = _events.steam_soak(_steam_pool, _steam_index, choice, GameState.difficulty, risk_bonus)
+	var r: Dictionary = _events.steam_soak(pool, index, "random", GameState.difficulty, risk_bonus)
 	_clear_panel()
 	_head("蒸汽水房", "浸泡结果")
 	_add_message()
@@ -222,8 +209,8 @@ func _do_steam(choice: String) -> void:
 			_fx.call("pulse", self, "flameBurst")
 		_play_3d("play_steam", true)
 	else:
-		var delta := "+1 攻击" if choice == "attack" else "+2 生命"
-		_say("%s 强化完成：%s。（当前 攻%d 血%d）" % [
+		var delta := "+1 攻击" if String(r.get("choice", "attack")) == "attack" else "+2 生命"
+		_say("%s 浸泡完成，蒸汽随机赐予：%s。（当前 攻%d 血%d）" % [
 			String(r["card_name"]), delta, int(r["attack"]), int(r["health"])])
 		if _fx != null:
 			_fx.call("pulse", self, "haloPulse")

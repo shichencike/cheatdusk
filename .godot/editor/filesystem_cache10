@@ -2,7 +2,7 @@
 ::res://::1797074752
 export_presets.cfg::TextFile::-1::1797074752::0::1::::<><><>0<>0<><>::
 README.md::TextFile::-1::1797045629::0::1::::<><><>0<>0<><>::
-::res://autoload/::1797074746
+::res://autoload/::1797074758
 AudioDirector.gd::GDScript::3987668806647526240::1797068490::0::1::::<>Node<><>0<>0<><>::
 CrashGuard.gd::GDScript::8960324340632852399::1796517510::0::1::::<>Node<><>0<>0<><>::
 DialogueDirector.gd::GDScript::8266103859285544878::1796524714::0::1::::<>Node<><>0<>0<><>::
@@ -14,7 +14,7 @@ Logger.gd::GDScript::1595902275277754860::1796517330::0::1::::<>Node<><>0<>0<><>
 MetaStore.gd::GDScript::2915201023943632711::1796543439::0::1::::<>Node<><>0<>0<><>::
 SaveStore.gd::GDScript::3800651114675470848::1796522991::0::1::::<>Node<><>0<>0<><>::
 SceneRouter.gd::GDScript::782609770149174907::1796555460::0::1::::<>Node<><>0<>0<><>::
-::res://core/::1797074752
+::res://core/::1797074758
 Battle.gd::GDScript::8019781019149612930::1797072321::0::1::::Battle<>RefCounted<><>0<>0<><>::
 BattleResources.gd::GDScript::207435463704337246::1796903111::0::1::::BattleResources<>RefCounted<><>0<>0<><>::
 BoardCards3D.gd::GDScript::1334610803294156523::1796731600::0::1::::<>Node3D<><>0<>0<><>::
@@ -27,8 +27,8 @@ Creature.gd::GDScript::3210068008493692070::1797072304::0::1::::Creature<>RefCou
 CreatureCodex.gd::GDScript::5503599745467101181::1796811579::0::1::::<>Control<><>0<>0<><>::
 CRTOverlay.gd::GDScript::1136749566787458256::1796562205::0::1::::<>CanvasLayer<><>0<>0<><>::
 crt_overlay.gdshader::Shader::2413059295148832683::1796645660::0::1::::<><><>0<>0<><>::
-DeathCardForge.gd::GDScript::9205925071193249936::1797074555::0::1::::DeathCardForge<>RefCounted<><>0<>0<><>::
-DeathCardWear.gd::GDScript::2029116490938838735::1797072353::0::1::::DeathCardWear<>RefCounted<><>0<>0<><>::
+DeathCardForge.gd::GDScript::9205925071193249936::1797075785::0::1::::DeathCardForge<>RefCounted<><>0<>0<><>::
+DeathCardWear.gd::GDScript::2029116490938838735::1797075785::0::1::::DeathCardWear<>RefCounted<><>0<>0<><>::
 Deck.gd::GDScript::4630861292711239938::1797072360::0::1::::Deck<>RefCounted<><>0<>0<><>::
 DeckConfig.gd::GDScript::7058410398066303227::1796530843::0::1::::DeckConfig<>RefCounted<><>0<>0<><>::
 DeckEditor.gd::GDScript::4994818592564546004::1797072374::0::1::::DeckEditor<>RefCounted<><>0<>0<><>::
@@ -38,7 +38,7 @@ DragFlame.gd::GDScript::6329540300399863393::1796526036::0::1::::<>Control<><>0<
 ItemRuntime.gd::GDScript::5054231443739635695::1796988322::0::1::::ItemRuntime<>RefCounted<><>0<>0<><>::
 MapArt.gd::GDScript::4222143244137195372::1796549778::0::1::::MapArt<>RefCounted<><>0<>0<><>::
 MapGraph.gd::GDScript::5159849313965490742::1797070656::0::1::::MapGraph<>RefCounted<><>0<>0<><>::
-NodeEvents.gd::GDScript::7211759424244943589::1797072386::0::1::::NodeEvents<>RefCounted<><>0<>0<><>::
+NodeEvents.gd::GDScript::7211759424244943589::1797075785::0::1::::NodeEvents<>RefCounted<><>0<>0<><>::
 PawnMesh.gd::GDScript::3976172362685832462::1796562611::0::1::::<>Node3D<><>0<>0<><>::
 PerfGuard.gd::GDScript::5374781471473220325::1796563331::0::1::::<>RefCounted<><>0<>0<><>::
 Registry.gd::GDScript::7534428269792133719::1796517272::0::1::::Registry<>RefCounted<><>0<>0<><>::
@@ -62,9 +62,9 @@ WagerRun.gd::GDScript::3467048581899227238::1796543447::0::1::::WagerRun<>RefCou
 ::res://data/::1797074746
 BossCatalog.gd::GDScript::5680534213707112091::1796539804::0::1::::BossCatalog<>RefCounted<><>0<>0<><>::
 CardArt.gd::GDScript::9191499241676860132::1796903270::0::1::::CardArt<>RefCounted<><>0<>0<><>::
-CardCatalog.gd::GDScript::4615912755049331139::1797074421::0::1::::CardCatalog<>RefCounted<><>0<>0<><>::
+CardCatalog.gd::GDScript::4615912755049331139::1797075785::0::1::::CardCatalog<>RefCounted<><>0<>0<><>::
 default_theme.tres::Theme::4991970062629165748::1796516215::0::1::::<><><>0<>0<><>::uid://dntk00ynm4vmw::::res://data/fonts/NotoSansCJKsc-Regular.otf
-ItemCatalog.gd::GDScript::1326325340084916191::1797074205::0::1::::ItemCatalog<>RefCounted<><>0<>0<><>::
+ItemCatalog.gd::GDScript::1326325340084916191::1797075785::0::1::::ItemCatalog<>RefCounted<><>0<>0<><>::
 RealWorldStats.gd::GDScript::4091217124259170445::1796724689::0::1::::RealWorldStats<>RefCounted<><>0<>0<><>::
 SigilCatalog.gd::GDScript::8572368335705234150::1797072349::0::1::::SigilCatalog<>RefCounted<><>0<>0<><>::
 TribeCatalog.gd::GDScript::8389064572552538870::1796731307::0::1::::TribeCatalog<>RefCounted<><>0<>0<><>::
@@ -120,7 +120,7 @@ newgame.png::CompressedTexture2D::4795943470252870473::1796521022::1796521024::1
 rules.png::CompressedTexture2D::3143765577144009325::1796521022::1796521024::1::::<><><>0<>0<>a0c6d4787b7a000e1a1d8b4cbbbbac1a<>res://.godot/imported/rules.png-0677260162abd1e7f812636b85759229.ctex::
 settings.png::CompressedTexture2D::8237535037650671686::1796521022::1796521024::1::::<><><>0<>0<>d7f944efcda1955a0baa9457835514fe<>res://.godot/imported/settings.png-9ef516b8f578e0553cc6804129f3f0c7.ctex::
 ::res://html/::1796519024
-::res://scenes/::1797074746
+::res://scenes/::1797074758
 BattleScreen.gd::GDScript::1055348556312947631::1797067038::0::1::::<>Control<><>0<>0<><>::
 BattleScreen.tscn::PackedScene::54094304598::1796560510::0::1::::<><><>0<>0<><>::res://scenes/BattleScreen.gd
 BattleStage3D.gd::GDScript::879274927231739062::1797054240::0::1::::<>Node3D<><>0<>0<><>::
@@ -139,7 +139,7 @@ MapStage3D.gd::GDScript::2157680440770575740::1796563380::0::1::::<>Node3D<><>0<
 MapStage3D.tscn::PackedScene::-1::1796562627::0::1::::<><><>0<>0<><>::res://scenes/MapStage3D.gd
 NewGameScreen.gd::GDScript::7056515719270782712::1796543592::0::1::::<>Control<><>0<>0<><>::
 NewGameScreen.tscn::PackedScene::4926384388446973::1796523024::0::1::::<><><>0<>0<><>::res://scenes/NewGameScreen.gd
-NodeScreen.gd::GDScript::4827920247009907112::1797074431::0::1::::<>Control<><>0<>0<><>::
+NodeScreen.gd::GDScript::4827920247009907112::1797075785::0::1::::<>Control<><>0<>0<><>::
 NodeScreen.tscn::PackedScene::4943242099203469::1796538433::0::1::::<><><>0<>0<><>::res://scenes/NodeScreen.gd
 NodeStage3D.gd::GDScript::5347562983676541717::1797070656::0::1::::<>Node3D<><>0<>0<><>::
 NodeStage3D.tscn::PackedScene::168070246868318568::1796814331::0::1::::<><><>0<>0<><>::res://scenes/NodeStage3D.gd
