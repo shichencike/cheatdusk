@@ -26,6 +26,9 @@ var transfer_count: int = 0       # 魔法阵转移次数（受体侧）
 var _base_attack: int = 0
 var _base_health: int = 0
 var _base_sigils: Array[String] = []
+# v0.108 死亡卡三选一：cost/display_name 也需持久化，记基线供 is_modified 判定
+var _base_cost: Dictionary = {}
+var _base_display_name: String = ""
 
 func _init(template: String = "", atk: int = 0, hp: int = 0) -> void:
 	template_id = template
@@ -49,6 +52,8 @@ func _init(template: String = "", atk: int = 0, hp: int = 0) -> void:
 		display_name = template
 	_base_attack = attack
 	_base_health = health
+	_base_cost = cost.duplicate(true)
+	_base_display_name = display_name
 
 func set_sigils(ids: Array, innate_ids: Array = []) -> void:
 	sigils = SigilSet.new()
@@ -75,6 +80,9 @@ func is_modified() -> bool:
 	for i in range(cur.size()):
 		if cur[i] != _base_sigils[i]:
 			return true
+	# v0.108 死亡卡三选一：费用/名字变化也算修改，否则读档会丢失
+	if cost != _base_cost or display_name != _base_display_name:
+		return true
 	return false
 
 ## 分层存档记录：未变更只返回 id 字符串；变更返回 id + 变更字段。
@@ -89,6 +97,8 @@ func to_save_record() -> Variant:
 		"lightning_count": lightning_count,
 		"soak_count": soak_count,
 		"transfer_count": transfer_count,
+		"cost": cost.duplicate(true),          # v0.108 死亡卡三选一：费用持久化
+		"display_name": display_name,          # v0.108 死亡卡命名持久化
 	}
 
 static func from_save_record(rec: Variant) -> CardInstance:
@@ -105,6 +115,13 @@ static func from_save_record(rec: Variant) -> CardInstance:
 	c.lightning_count = int(rec.get("lightning_count", 0))
 	c.soak_count = int(rec.get("soak_count", 0))
 	c.transfer_count = int(rec.get("transfer_count", 0))
+	# v0.108 死亡卡三选一：回填费用/名字；旧存档无这两字段则用模板默认（安全兼容）
+	if rec.has("cost"):
+		var rc: Variant = rec.get("cost")
+		if typeof(rc) == TYPE_DICTIONARY:
+			c.cost = (rc as Dictionary).duplicate(true)
+	if rec.has("display_name"):
+		c.display_name = String(rec.get("display_name", c.display_name))
 	# 基线 = 模板原值（_init 已设），这样 is_modified 能正确反映"此牌被改过"。
 	var tpl_sigils: Array = CardCatalog.by_id(c.template_id).get("sigils", [])
 	var base_sigils: Array[String] = []

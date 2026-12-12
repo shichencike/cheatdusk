@@ -68,8 +68,27 @@ func _on_tutorial_finished(_result: String) -> void:
 	if _over:
 		return
 	_over = true
-	_grant_death_card()
-	# 对话播完，停留片刻再回主菜单（元叙事：天快亮了，去歇着吧）
+	# v0.108 冥刻死亡牌：对话播完 → 三选一 + 命名 + 光火转化仪式 → 发卡 → 回主菜单。
+	# 候选取自本局牌组（教学固定牌序）；仪式层自包含，forged 回调携带定制死亡卡。
+	var ritual_script: GDScript = load("res://scenes/DeathCardRitual.gd") as GDScript
+	var ritual: Control = ritual_script.new() as Control
+	add_child(ritual)
+	ritual.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var pool: Array = []
+	if _battle != null:
+		for cid in _battle.main_deck:
+			pool.append(CardInstance.new(String(cid)))
+	ritual.call("setup", pool, _director.death_card_name)
+	if ritual.has_signal("forged"):
+		ritual.connect("forged", func(card, _name):
+			_on_deathcard_forged(card))
+
+## 仪式完成：用定制卡发牌/写档/保存名字，再回主菜单（元叙事：天快亮了，去歇着吧）。
+func _on_deathcard_forged(card: CardInstance) -> void:
+	if card != null and _director != null:
+		_director.set_death_card_name(card.display_name.replace("死亡卡 · ", ""))
+	_grant_death_card(card)
+	# 停留片刻再回主菜单（元叙事：天快亮了，去歇着吧）
 	var tw := create_tween()
 	tw.tween_interval(1.2)
 	tw.finished.connect(func():
@@ -80,11 +99,14 @@ func _on_tutorial_finished(_result: String) -> void:
 	)
 
 ## 元叙事规则（设计文档 8.2）：只有教学战失败才发一张死亡卡用于纪念。
-func _grant_death_card() -> void:
+## v0.108：接收三选一锻造出的定制卡（兼容 null → 旧默认卡，保证既有测试调用安全）。
+func _grant_death_card(forged_card: CardInstance = null) -> void:
 	if GameState.deck_editor == null:
 		return
-	var dc := CardInstance.new("boss_death")
-	dc.display_name = "死亡卡 · %s" % _director.death_card_name
+	var dc: CardInstance = forged_card
+	if dc == null:
+		dc = CardInstance.new("boss_death")
+		dc.display_name = "死亡卡 · %s" % (_director.death_card_name if _director != null else "无名氏")
 	GameState.deck_editor.collection.add(dc)
 	# 写档（保留 legacy 标记，供后续新游戏继承这张死亡卡）
 	var save := get_node_or_null("/root/SaveStore")

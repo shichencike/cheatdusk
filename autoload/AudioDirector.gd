@@ -81,6 +81,9 @@ func _build_all() -> void:
 	_cache["cremation_crackle"] = _cremation_crackle()       # 焦裂噼啪
 	_cache["cremation_ash"] = _noise(0.5, 6.0, 0.10)         # 灰烬簌簌
 	_cache["cremation_reveal"] = _cremation_reveal()         # 新卡浮现清鸣
+	# v0.108 冥刻死亡牌光火仪式：光起轻扬 + 闭眼后"一声火焰"（唯一爆点）
+	_cache["ritual_light"] = _ascend(1.2)                    # 光笼罩：缓慢上扬
+	_cache["death_flame"] = _death_flame()                   # 一声火焰：短促低沉的爆燃
 
 # ---------------- 合成原语 ----------------
 ## 对 [0,dur) 每个采样求值 fn(t)，生成单声道 PCM16 流。
@@ -181,4 +184,22 @@ func _cremation_reveal() -> AudioStreamWAV:
 		var out: float = sin(TAU * notes[seg] * t) * 0.34 * exp(-lt * 11.0)
 		out += sin(TAU * notes[seg] * 2.0 * t) * 0.10 * exp(-lt * 14.0)
 		out += (randf() * 2.0 - 1.0) * 0.04 * exp(-t * 3.0)
+		return out)
+
+## v0.108 冥刻死亡牌 · "一声火焰"：闭眼后在黑暗里炸响的一次爆燃。
+## 不是循环火烧——是一次性的、低沉而短促的轰燃（噪声爆 + 低频下坠 + 尾焰嘶声）。
+func _death_flame() -> AudioStreamWAV:
+	return _render(0.85, func(t: float) -> float:
+		var out: float = 0.0
+		# 0-.02s 引信嘶声 → 爆点
+		if t < 0.02:
+			out += (randf() * 2.0 - 1.0) * 0.18 * (t / 0.02)
+		# 爆燃主体：低频轰 + 宽带噪声，0.02s 起爆指数衰减
+		var tt: float = maxf(t - 0.02, 0.0)
+		out += sin(TAU * 62.0 * tt) * 0.55 * exp(-tt * 7.0)
+		out += sin(TAU * 41.0 * tt) * 0.35 * exp(-tt * 5.0)
+		out += (randf() * 2.0 - 1.0) * 0.5 * exp(-tt * 9.0)
+		# 尾焰：0.15s 后一点低嘶
+		if t > 0.15:
+			out += (randf() * 2.0 - 1.0) * 0.08 * exp(-(t - 0.15) * 3.5)
 		return out)
