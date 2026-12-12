@@ -573,7 +573,14 @@ func _on_grave_pick(index: int) -> void:
 	# 关闭时 emit node_finished → MapScreen 统一刷新牌组/背包并写档
 	_add_close_button()
 
+## v0.115 回炉造卡实体场景分派：3D 就绪则「放卡上焚炉」（去网页表单），否则回退表单。
 func _build_cremation() -> void:
+	if _use_3d and _stage3d != null:
+		_build_cremation_entity()
+	else:
+		_build_cremation_form()
+
+func _build_cremation_form() -> void:
 	_head("焚尽 · 灰烬里的新生", "黄昏抬手：让一枚造物走到它的终局，投入火里。烧尽之后，灰烬里会浮出新的牌。")
 	_panel.add_child(UIFactory.body_text("第 1 步：挑一枚造物送向终局（它将永久化为灰，不会回来）。"))
 	_card_picker(_on_cremation_pick, false, true)
@@ -582,6 +589,173 @@ func _build_cremation() -> void:
 	var skip := UIFactory.button("不烧了，离开")
 	skip.pressed.connect(_close)
 	_panel.add_child(skip)
+
+## v0.115：实体焚炉场景——复用蒸汽样板的底部实体卡带 + 顶部浮层，装置换成焚炉。
+## 选一张造物 → 飞向焚炉 → 炉火吞没 → 灰烬里浮出新卡。逻辑仍走 NodeEvents.cremate_inscribe。
+## 归墟等首领牌不可作供体（NodeEvents 已拒），卡带同样过滤，与三节点一致。
+func _build_cremation_entity() -> void:
+	_entity_mode = true
+	_steam_busy = false
+	if _box != null:
+		_box.hide()
+	if _shade != null:
+		_shade.color = Color(0.04, 0.03, 0.02, 0.12)
+	# 镜头推近中央焚炉（与蒸汽阀共用 focus_device）
+	if _stage3d.has_method("focus_device"):
+		_stage3d.call("focus_device")
+	# 顶部浮层：标题 + 提示 + 放弃按钮
+	for c in _steam_overlay.get_children():
+		c.queue_free()
+	var title := UIFactory.title("回 炉 · 灰 烬 新 生")
+	title.name = "CremateTitle"
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_left = 40
+	title.offset_right = -200
+	title.offset_top = 14
+	_steam_overlay.add_child(title)
+	var hint := UIFactory.body_text("黄昏抬手。从台面取一枚造物，投入焚炉 —— 它走到终局，灰烬里浮出新的牌。")
+	hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint.offset_left = 40
+	hint.offset_right = -200
+	hint.offset_top = 60
+	if hint is Label:
+		(hint as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_overlay.add_child(hint)
+	var leave := UIFactory.button("不烧了，离开")
+	leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	leave.offset_left = -170
+	leave.offset_top = 16
+	leave.pressed.connect(_close)
+	_steam_overlay.add_child(leave)
+	_steam_overlay.show()
+	# 底部实体卡带：只列牌组/背包中非首领牌（首领不可投入焚炉）
+	for c in _steam_rail.get_children():
+		c.queue_free()
+	var made := 0
+	for pool in ["deck", "collection"]:
+		var arr: Array = (_editor.deck.cards if pool == "deck" else _editor.collection.cards)
+		for i in range(arr.size()):
+			var card: CardInstance = arr[i]
+			if not String(card.boss).is_empty():
+				continue
+			var sc: Control = SteamCard.new()
+			sc.setup(pool, i, card)
+			sc.custom_minimum_size = Vector2(132, 184)
+			sc.size = Vector2(132, 184)
+			sc.picked.connect(_on_cremation_entity_pick)
+			_steam_rail.add_child(sc)
+			made += 1
+	if made == 0:
+		var empty := UIFactory.body_text("（无可供奉的造物）")
+		_steam_rail.add_child(empty)
+	_steam_rail.get_parent().show()
+
+var _cremation_busy: bool = false
+
+## v0.115：点实体卡——飞向焚炉、炉火演出，再结算。headless 跳过纯视觉 tween。
+func _on_cremation_entity_pick(pool: String, index: int, card_node: Control) -> void:
+	if _cremation_busy:
+		return
+	_cremation_busy = true
+	_sfx("cremation_ignite")
+	_play_3d("play_cremation", false)   # 供体牌前倾下沉（投入炉前）
+	if DisplayServer.get_name() == "headless":
+		_do_cremation_entity(pool, index, card_node)
+		return
+	var target_screen := Vector2(size.x * 0.44, size.y * 0.62)
+	var xform := card_node.get_global_transform_with_canvas()
+	var card_center_screen: Vector2 = xform.origin + (card_node.size * 0.5) * xform.get_scale()
+	var delta := target_screen - card_center_screen
+	var target_local_center: Vector2 = card_node.position + delta / xform.get_scale()
+	var tw: Tween = card_node.call("fly_to", target_local_center)
+	for c in _steam_rail.get_children():
+		if c != card_node and c is Control:
+			var other := c as Control
+			var otw := create_tween()
+			otw.tween_property(other, "modulate:a", 0.25, 0.3)
+	await tw.finished
+	if not is_instance_valid(self):
+		return
+	_do_cremation_entity(pool, index, card_node)
+
+## v0.115：实体结算——四段音效签名 + 焚炉演出 + 供体卡焦碎 + 新卡从灰烬浮现 + 顶部结果浮字。
+func _do_cremation_entity(pool: String, index: int, card_node: Control) -> void:
+	var r: Dictionary = _events.cremate_inscribe(pool, index, GameState.side_deck)
+	_sfx("cremation_crackle", 0.22)
+	_sfx("cremation_ash", 0.5)
+	_sfx("cremation_reveal", 0.8)
+	_play_3d("play_cremation", true)   # 火舌窜起 → 供体焦碎 → 灰烬升腾
+	if _fx != null:
+		_fx.call("pulse", self, "flameBurst")
+	# 供体卡面焦碎下沉
+	if is_instance_valid(card_node):
+		var ctw := create_tween()
+		ctw.tween_property(card_node, "scale", Vector2(0.18, 0.18), 0.5).set_trans(Tween.TRANS_QUAD)
+		ctw.parallel().tween_property(card_node, "rotation", 0.6, 0.5)
+		ctw.parallel().tween_property(card_node, "modulate:a", 0.0, 0.5)
+	# 新卡从灰烬里浮现（result_id 来自逻辑层）
+	if bool(r["ok"]):
+		_spawn_reborn_card(String(r["result_id"]))
+	# 顶部结果浮字
+	for c in _steam_overlay.get_children():
+		if c is Label and (c as Label).name == "CremateResult":
+			c.queue_free()
+	var result := UIFactory.body_text("")
+	result.name = "CremateResult"
+	result.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	result.offset_left = 70
+	result.offset_right = -70
+	result.offset_top = 104
+	result.add_theme_font_size_override("font_size", 19)
+	if result is Label:
+		(result as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		(result as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if bool(r["ok"]):
+		# 分两行，避免长句左右裁切（v0.115 图证：单行会被视口边缘吞掉）。
+		result.text = "%s 化入灰烬，【%s】从中重生。\n旧的不曾消失，只是换了模样 · 第 %d 次轮回" % [
+			String(r["donor_name"]), String(r["result_name"]), int(r["seq"])]
+		result.add_theme_color_override("font_color", Color("d8c27a"))
+	else:
+		result.text = String(r.get("reason", "焚烧未能进行"))
+		result.add_theme_color_override("font_color", Color("d0603a"))
+	_steam_overlay.add_child(result)
+	# 卡带淡出，注意力留给炉前新卡
+	if _steam_rail != null and _steam_rail.get_parent() != null:
+		var rail_tw := create_tween()
+		rail_tw.tween_interval(0.35)
+		rail_tw.tween_property(_steam_rail.get_parent(), "modulate:a", 0.0, 0.4)
+	# 返回地图按钮
+	var done := UIFactory.button("返回地图")
+	done.name = "DoneButton"
+	done.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	done.offset_left = -170
+	done.offset_top = 16
+	done.pressed.connect(_close)
+	_steam_overlay.add_child(done)
+
+## v0.115：在炉前生成"重生"的新卡面（复用 SteamCard 真卡面），从灰烬淡入放大。
+func _spawn_reborn_card(result_id: String) -> void:
+	var CI: GDScript = load("res://core/CardInstance.gd") as GDScript
+	var new_card: CardInstance = CI.new(result_id)
+	var sc: Control = SteamCard.new()
+	sc.name = "RebornCard"
+	sc.setup("reborn", -1, new_card)
+	sc.custom_minimum_size = Vector2(150, 210)
+	sc.size = Vector2(150, 210)
+	add_child(sc)
+	sc.z_index = 60
+	# v0.115 图证：新卡贴底被裁 → 上移锚点（0.60→0.50）。
+	var home := Vector2(size.x * 0.44, size.y * 0.50)
+	if DisplayServer.get_name() == "headless":
+		sc.position = home - sc.size * 0.5
+		return
+	sc.position = home - sc.size * 0.5
+	sc.scale = Vector2(0.35, 0.35)
+	sc.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(sc, "modulate:a", 1.0, 0.5)
+	tw.parallel().tween_property(sc, "scale", Vector2(1.12, 1.12), 0.55).set_trans(Tween.TRANS_BACK)
+	tw.parallel().tween_property(sc, "position", home - sc.size * 0.5 - Vector2(0, 18), 0.6)
 
 func _on_cremation_pick(pool: String, index: int) -> void:
 	var donor := _events._get_card(pool, index)

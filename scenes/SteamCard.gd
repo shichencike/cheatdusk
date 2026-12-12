@@ -46,13 +46,25 @@ func _draw() -> void:
 	if hovered:
 		draw_rect(Rect2(4, 6, size.x, size.y), Color(0, 0, 0, 0.45))
 	var sigils: Array = card.sigils.all() if card.sigils != null else []
-	# 卡名兜底：display_name 为空/等于 id 时查模板中文名（战斗手牌同款逻辑）。
+	# 卡名兜底：display_name 为空/等于 id 时查模板中文名；王牌 *_rare 用 NodeEvents 同款中文兜底。
 	var cname := card.display_name
+	var art_id := card.template_id
 	var tpl := CardCatalog.by_id(card.template_id)
+	if tpl.is_empty() and String(card.template_id).ends_with("_rare"):
+		# 灰烬铸出的王牌（fuel_rare/skeleton_rare/bee_rare）卡表无独立模板：
+		# 插画退回基础卡 id（skeleton 等），中文名用"XX造物（王牌）"兜底，避免空白+英文 id。
+		art_id = String(card.template_id).trim_suffix("_rare")
+		var base := art_id
+		if base.contains("fuel"):
+			cname = "燃料造物（王牌）"
+		elif base.contains("skeleton"):
+			cname = "骷髅造物（王牌）"
+		elif base.contains("bee"):
+			cname = "蜜蜂造物（王牌）"
 	if cname.is_empty() or cname == card.template_id:
 		if not tpl.is_empty():
 			cname = String(tpl.get("name", cname))
-	Painter.paint_face(self, r, _font, card.template_id,
+	Painter.paint_face(self, r, _font, art_id,
 		cname, card.attack, card.health, sigils,
 		card.cost, card.kind == "item", hovered, false, false, card.broken)
 
