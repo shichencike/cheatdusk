@@ -62,7 +62,10 @@ func _enter(next: String) -> void:
 		S_SACRIFICE:
 			_expect_sacrifice = true
 			_expect_play_id = "wolf"
-			_hint("教学①：点场上造物选中献祭，再把【灰狼】拖到我方空格。")
+			_hint("教学①：先点场上的【老鼠】选中它（变红=将献祭，+1血），再把【灰狼】拖到我方空格。")
+			# v0.101：此前只有 sit/defeat 段放对话，献祭段的台词从未播出。补上，
+			# 让"点老鼠→换血→打灰狼"的引导真正被玩家听到（播完不切阶段，等玩家操作）。
+			_say(S_SACRIFICE, func(_s = "", _a = ""): pass)
 		S_BONE:
 			_expect_play_id = "skeleton"
 			_hint("教学②：把【骷髅】摆上场——它死后会留下骨头。")
@@ -82,14 +85,14 @@ func _enter(next: String) -> void:
 
 # ---------------- 门控（BattleScreen 调用）----------------
 func can_grab_hand(_index: int) -> bool:
-	return not _done and stage != S_SIT and stage != S_DEFEAT
+	return not _done and stage != "" and stage != S_SIT and stage != S_DEFEAT
 
 func can_sacrifice() -> bool:
 	# 手把手：仅献祭阶段允许点场上造物选献祭
 	return not _done and stage == S_SACRIFICE
 
 func can_bell() -> bool:
-	return not _done and stage != S_SIT and stage != S_DEFEAT
+	return not _done and stage != "" and stage != S_SIT and stage != S_DEFEAT
 
 func can_hammer() -> bool:
 	return not _done and stage == S_PLAY
@@ -98,7 +101,7 @@ func can_hammer() -> bool:
 func on_sacrifice(_eid: String) -> void:
 	if stage == S_SACRIFICE and _expect_sacrifice:
 		_expect_sacrifice = false
-		_hint("很好。现在把【灰狼】拖到我方空格。")
+		_hint("很好，献祭换来 1 滴血。现在把【灰狼】拖到我方空格（消耗这滴血）。")
 
 func on_play(_hand_index: int, _lane: int) -> void:
 	if stage == S_SACRIFICE and _expect_play_id == "wolf":

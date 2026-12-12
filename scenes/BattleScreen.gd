@@ -784,7 +784,12 @@ func _draw_left_3d(s: Rect2, font: Font) -> void:
 	var energy_rect := Rect2(s.position.x + 4, tag.end.y + 6, minf(s.size.x - 8, 236), 54)
 	_energy_screen_rect = energy_rect
 	_draw_energy_screen(energy_rect, font)
-	# 献祭预览：贴能量屏下方，选中场上造物时点亮血滴（唯一需要保留的 2D 反馈）
+	# v0.101：3D 模式下资源常驻可读——血 / 骨 / 燃料。此前 3D 只画天平+能量屏，
+	# 玩家看不到自己有多少血骨燃料，是"看不懂资源"的直接原因。
+	var res_y := energy_rect.end.y + 6
+	_draw_resource_strip(Rect2(s.position.x + 4, res_y, minf(s.size.x - 8, 236), 30), font)
+	res_y += 34
+	# 献祭预览：贴资源条下方，选中场上造物时点亮血滴（唯一需要保留的 2D 反馈）
 	if _selected_sacrifice.size() > 0:
 		var sv := battle.sacrifice_value(_selected_sacrifice)
 		var need := 0
@@ -794,7 +799,7 @@ func _draw_left_3d(s: Rect2, font: Font) -> void:
 			var cst: Dictionary = cd.get("cost", {}) if cd.get("cost", null) != null else {}
 			if String(cst.get("resource", "")) == "blood":
 				need = int(cst.get("amount", 0))
-		var pv := Rect2(tag.position.x, energy_rect.end.y + 6, tag.size.x, 28)
+		var pv := Rect2(tag.position.x, res_y, s.size.x - 8, 30)
 		draw_rect(pv, Color("1a0d07", 0.78), true)
 		var enough := need <= 0 or sv >= need
 		draw_rect(pv, VT.GOLD_HI if enough else C_BLOOD, false, 1.5)
@@ -806,6 +811,30 @@ func _draw_left_3d(s: Rect2, font: Font) -> void:
 			txt += " 需%d" % need
 		draw_string(font, Vector2(pv.position.x + 12 + shown * 14, pv.get_center().y + 5), txt,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, VT.GOLD_HI if enough else Color("e5736a"))
+
+## v0.101：3D 模式常驻资源条——血(4滴) / 骨 / 燃料，紧凑一行半，桌面左侧永远可读。
+func _draw_resource_strip(rect: Rect2, font: Font) -> void:
+	if battle == null:
+		return
+	var r = battle.resources
+	draw_rect(rect, Color("160d07", 0.72), true)
+	draw_rect(rect, Color(C_BRASS, 0.45), false, 1.0)
+	var cy := rect.position.y + rect.size.y * 0.5
+	var x := rect.position.x + 12.0
+	# 血：4 滴，点亮当前值
+	for i in range(4):
+		var col := C_BLOOD if i < clampi(r.blood, 0, 4) else Color("4a2a24")
+		_draw_drop(Vector2(x + i * 15.0, cy), 5.5, col)
+	x += 4 * 15.0 + 4.0
+	draw_string(font, Vector2(x, cy + 4), "血", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_PAPER)
+	x += 15.0
+	# 骨
+	_draw_bone(Vector2(x + 6.0, cy), C_BONE)
+	draw_string(font, Vector2(x + 16.0, cy + 4), "×%d" % maxi(0, r.bone), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_PAPER)
+	x += 54.0
+	# 燃料
+	draw_rect(Rect2(x, cy - 6.0, 12, 12), C_FUEL, true)
+	draw_string(font, Vector2(x + 16.0, cy + 4), "×%d" % maxi(0, r.fuel), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_PAPER)
 
 ## v0.88 能量屏 → v0.98 一屏三用：点它循环 能量→天气→蜡烛。
 ## mode 0：固定 6 格三态（蓝=未用/黑=已用/灰=未开，带恢复与解锁动画）。
@@ -1999,7 +2028,17 @@ func _try_play(hand_index: int, lane_index: int) -> void:
 			_fx.call("pulse", self, "cardSlam")
 		_set_hint("")
 	else:
-		_set_hint("无法出牌：检查资源/献祭/格位")
+		# v0.101：play_card 失败时已通过 toast 事件发出明确原因（献祭不足：需要X仅值Y /
+		# 燃料不足 / 资源不足），不要再覆盖成模糊的"检查资源/献祭/格位"。
+		# 仅当没有 toast（如格子全满）时给一个具体兜底提示。
+		var lanes := battle.lane("player")
+		var no_space: bool = true
+		for c in lanes:
+			if c == null:
+				no_space = false
+				break
+		if no_space:
+			_set_hint("我方四格全满——先献祭腾位置，再出牌")
 	_refresh_all()
 
 # 棋盘点击：选/取消献祭 或 锤子砸毁
@@ -2041,7 +2080,17 @@ func _gui_input(event: InputEvent) -> void:
 					_selected_sacrifice.erase(c.eid)
 				elif not c.unsacrificable:
 					_selected_sacrifice.append(c.eid)
-				_set_hint("献祭价值预览：%d 点鲜血" % battle.sacrifice_value(_selected_sacrifice))
+				# v0.101：献祭反馈说清三件事——选中了谁、会永久消失、换来几滴血。
+				var sv := battle.sacrifice_value(_selected_sacrifice)
+				if _selected_sacrifice.is_empty():
+					_set_hint("取消献祭")
+				else:
+					var names: Array[String] = []
+					for eid in _selected_sacrifice:
+						var cc := battle.find_creature(String(eid))
+						if cc != null:
+							names.append(cc.name)
+					_set_hint("选中献祭：%s · 永久移除 → +%d 血（再点取消）" % [", ".join(names), sv])
 				if tutorial != null and tutorial.has_method("on_sacrifice"):
 					tutorial.call("on_sacrifice", c.eid)
 				queue_redraw()

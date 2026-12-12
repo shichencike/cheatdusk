@@ -17,8 +17,9 @@ static func build() -> DialogueSequence:
 
 	# ② 教献祭
 	lines.append(DialogueLine.create(SPEAKER, "手里那些牌，想让它站上场，得先有东西腾出位置。", "sacrifice"))
-	lines.append(DialogueLine.create(SPEAKER, "把自己人送走，把想要的请上来。这叫献祭。血，就是这么来的。", "sacrifice"))
-	lines.append(DialogueLine.create(SPEAKER, "别心软。它们本就是为这一刻被带来的。", "sacrifice"))
+	lines.append(DialogueLine.create(SPEAKER, "看见桌上那只老鼠了？点它一下，它会变红——那是选中了献祭。", "sacrifice"))
+	lines.append(DialogueLine.create(SPEAKER, "选中会换来一滴血。血，就是打灰狼这类牌的价钱。献过的造物会永远消失。", "sacrifice"))
+	lines.append(DialogueLine.create(SPEAKER, "现在，点老鼠献祭换血，再把灰狼拖到空格。手把手，来。", "sacrifice"))
 
 	# ③ 教骨头
 	lines.append(DialogueLine.create(SPEAKER, "有的牌不流血。它们倒下时，留下的是骨头。", "bone"))

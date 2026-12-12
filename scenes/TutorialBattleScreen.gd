@@ -38,6 +38,9 @@ func _build() -> void:
 	_battle.hand.clear()
 	for cid in ["wolf", "skeleton", "fuel", "wolf", "skeleton"]:
 		_battle.hand.append(_battle._normalize(cid))
+	# v0.101：教学①献祭死结修复——灰狼费用 1 血，但开局场上空无一物，玩家无从献祭，
+	# 教学卡在"点场上造物"却没得点。预置一只老鼠作为第一个祭品，让"献祭→出血"闭环真正成立。
+	_battle.player_lanes[1] = Creature.new("rat", "player")
 	_battle_screen.call("setup", _battle)
 
 	# 对话字幕层（原作式近全透明逐字浮现）
