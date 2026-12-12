@@ -9,6 +9,9 @@ var difficulty: String = ""
 var side_deck: String = ""         # 开局流派（fuel/skeleton/bee），决定起手发卡，非战斗副牌堆
 var run_mode: String = ""          # "new" / "legacy"
 var chapter_index: int = 0
+## v0.109 本局剩余蜡烛（跨战斗持久）：每场战败熄一烛，全熄＝本局 game over（触发死亡铭刻）。
+## 由 begin_run 按难度/加注初始化，随存档往返；-1 表示尚未初始化（读旧档时按默认补）。
+var run_candles: int = -1
 
 ## 地图级天气（本作原创机制，源自 JS 版 7 天气）：进每张地图前摇一次，
 ## 本图所有战斗（含普通战与首领战）共用同一种天气；读档沿用不换天。
@@ -53,6 +56,7 @@ func reset_run() -> void:
 	chapter_index = 0
 	map_weather = {}
 	deck_editor = null
+	run_candles = -1
 	wager = WagerRun.new()
 
 ## 开始一局（新游戏/教学战共用）。记录玩家选择并按流派生成起手牌组。
@@ -63,6 +67,8 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	difficulty = diff
 	side_deck = side
 	chapter_index = 0
+	# v0.109 本局蜡烛初值：普通 2 支，「独烛」加注压到 1 支（GameState.effect 读加注）。
+	run_candles = maxi(1, int(wager.get_effect("candles", 2)))
 	# 按流派+难度生成起手牌组（奖励区分：难度越高稀有卡越少）
 	# 黄昏的赌局：加注效果在发卡前生效（薄囊压背包上限等）。
 	var bag_cap := int(wager.get_effect("collection_cap", 0))
@@ -112,6 +118,17 @@ func roll_map_weather() -> Dictionary:
 
 func map_weather_id() -> String:
 	return String(map_weather.get("id", "clear"))
+
+## v0.109 当前蜡烛数（兼容旧档：-1 时按加注默认补 2/1）。
+func current_candles() -> int:
+	if run_candles < 0:
+		return maxi(1, int(wager.get_effect("candles", 2)))
+	return run_candles
+
+## v0.109 战败熄一烛；返回剩余（最低 0）。返回 0 即本局 game over。
+func lose_candle() -> int:
+	run_candles = maxi(0, current_candles() - 1)
+	return run_candles
 
 func return_to_menu() -> void:
 	## 通关/退出统一回主菜单，并清空局面。

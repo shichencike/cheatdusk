@@ -509,7 +509,8 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 	var boss_id := "plague" if is_boss else ""
 	# v0.71 黄昏的赌局：战斗内加注效果（叠加在难度三档之上）。
 	var initial_scale := int(GameState.effect("initial_scale", 0))
-	var candles := int(GameState.effect("candles", 2))
+	# v0.109：战斗内蜡烛显示＝本局当前剩余（原作蜡烛是跨战斗的命，非每场满血）
+	var candles := GameState.current_candles()
 	var hand_size := int(GameState.effect("hand_size", 5))
 	var start_bone := int(GameState.effect("start_bone", 0))
 	var energy_cap_delta := int(GameState.effect("energy_cap_delta", 0))
@@ -572,9 +573,56 @@ func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
 			_refresh()
 			_save_progress(_map.current_id)
 			_toast("战斗胜利！")
-	else:
-		_toast("战败——回到地图，可重新挑战")
+		return
+	# ---- v0.109 战败：原作规则＝熄一烛，全烛熄灭才是本局 game over ----
+	var left := GameState.lose_candle()
+	_save_progress(_map.current_id)
+	if left > 0:
+		# 单场战败只熄烛，回地图可重挑战——绝不播铭刻仪式（铁律，见设计档案 §3）
 		_refresh()
+		_toast("战败——熄灭一烛，剩余 %d 支，可重新挑战" % left)
+		return
+	# 全烛熄灭 → 本局终结 → 死亡铭刻仪式（每局最多一次）
+	_start_death_ritual()
+
+## v0.109 本局 game over：挂死亡牌四段仪式（光/闭眼/一声火/成卡）。
+## 候选取自本局牌组；forged 后死亡卡存入永久墓园（不塞当前局牌组），回主菜单。
+## 教学战失败已有独立路径（TutorialBattleScreen），这里只处理新游戏。
+func _start_death_ritual() -> void:
+	var ritual_script: GDScript = load("res://scenes/DeathCardRitual.gd") as GDScript
+	if ritual_script == null:
+		_to_menu_after_gameover()
+		return
+	var ritual: Control = ritual_script.new() as Control
+	ritual.name = "DeathRitualOverlay"
+	add_child(ritual)
+	ritual.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# 候选池：本局牌组（死亡卡锻造规则，排除死亡卡/会说话的卡由 Forge 处理）
+	var pool: Array = []
+	if GameState.deck_editor != null:
+		for c in GameState.deck_editor.deck.cards:
+			pool.append(c)
+	var pname := GameState.player_name if not String(GameState.player_name).is_empty() else "无名氏"
+	ritual.call("setup", pool, pname)
+	if ritual.has_signal("forged"):
+		ritual.connect("forged", func(card, _name):
+			_on_gameover_forged(card))
+
+func _on_gameover_forged(card: CardInstance) -> void:
+	if card != null:
+		var garden := get_node_or_null("/root/GardenOfDead")
+		if garden != null:
+			garden.call("add", card, "newgame")
+	_to_menu_after_gameover()
+
+func _to_menu_after_gameover() -> void:
+	# 本局已终结：清空局面回主菜单；墓园独立持久，不受 reset_run 影响。
+	var tw := create_tween()
+	tw.tween_interval(1.2)
+	tw.finished.connect(func():
+		GameState.return_to_menu()
+		SceneRouter.replace("start")
+	)
 
 ## 打开非战斗节点交互层（地图内覆盖，结算完刷新牌组/背包并写档）。
 func _open_node_screen(node_type: String, label: String) -> void:
@@ -659,6 +707,7 @@ func _save_progress(node_id: String) -> void:
 		"chapter_index": _map.chapter_index,
 		"node_id": node_id,
 		"map": _map.serialize(),
+		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
 		"deck": loadout.get("deck", []),
 		"collection": loadout.get("collection", []),
@@ -679,6 +728,9 @@ func _restore_progress() -> void:
 	var map_data: Dictionary = st.get("map", {})
 	if not map_data.is_empty():
 		_map.restore(map_data, [_chapter])
+	# v0.109 恢复本局剩余蜡烛（旧档无此字段时保持默认，不覆盖）
+	if st.has("run_candles"):
+		GameState.run_candles = maxi(0, int(st.get("run_candles", 2)))
 	# v0.88：恢复本图天气，读档不换天
 	var weather_data: Variant = st.get("map_weather", null)
 	if typeof(weather_data) == TYPE_DICTIONARY and not (weather_data as Dictionary).is_empty():
@@ -739,7 +791,7 @@ class NodeIconButton extends Button:
 		match t:
 			"battle": return "battle"
 			"elite": return "battle"
-			"campfire", "steam_room": return "campfire"
+			"campfire", "steam_room", "graveyard": return "campfire"
 			"lightning": return "lightning"
 			"magic_circle": return "magic_circle"
 			"merchant": return "merchant"

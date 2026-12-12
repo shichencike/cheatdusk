@@ -87,6 +87,11 @@ func _on_tutorial_finished(_result: String) -> void:
 func _on_deathcard_forged(card: CardInstance) -> void:
 	if card != null and _director != null:
 		_director.set_death_card_name(card.display_name.replace("死亡卡 · ", ""))
+	# v0.109：教学战死亡卡也入永久墓园（source=tutorial），与后续新局共享墓园
+	if card != null:
+		var garden := get_node_or_null("/root/GardenOfDead")
+		if garden != null:
+			garden.call("add", card, "tutorial")
 	_grant_death_card(card)
 	# 停留片刻再回主菜单（元叙事：天快亮了，去歇着吧）
 	var tw := create_tween()

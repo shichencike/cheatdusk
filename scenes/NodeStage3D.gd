@@ -80,6 +80,9 @@ func set_node_type(type: String) -> void:
 		"merchant", "event":
 			# v0.107：商人/事件 = 诸神黄昏·焚尽重生（造卡仪式），摆焚炉而非书
 			_device = Factory.make_crematorium(self, at, 1.25)
+		"graveyard":
+			# v0.109：墓园 = 召回先人之卡，同一座焚尽重生之火
+			_device = Factory.make_crematorium(self, at, 1.25)
 		_:
 			_device = Factory.make_book(self, at, 1.6)
 	if _device != null and _device.has_meta("plaque"):
@@ -262,7 +265,7 @@ func scene_report() -> Dictionary:
 		"has_3d_bolts": _device_type == "lightning" and _device != null and _device.has_meta("bolts"),
 		"has_3d_wheel": (_device_type == "steam_room" or _device_type == "campfire") and _device != null and _device.has_meta("wheel"),
 		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
-		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event") and _device != null and _device.has_meta("flames"),
+		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event" or _device_type == "graveyard") and _device != null and _device.has_meta("flames"),
 		"has_plaque": _plaque != null,
 	}
 

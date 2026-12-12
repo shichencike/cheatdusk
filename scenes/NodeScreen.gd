@@ -15,6 +15,7 @@ var _box: PanelContainer = null
 var _shade: ColorRect = null
 var _message: Label = null
 var _fx: Node = null
+var _grave_pool: Array[Dictionary] = []   # v0.109 墓园三选一当前候选
 
 # v0.91：节点 3D 舞台（复用战斗/地图的暗黑木刻桌面，中央立体装置）
 var _stage3d: Node3D = null
@@ -44,6 +45,8 @@ func _ready() -> void:
 			_build_magic()
 		"merchant", "event":
 			_build_event()
+		"graveyard":
+			_build_graveyard()
 		_:
 			_build_event()
 
@@ -322,6 +325,84 @@ func _legacy_event() -> void:
 	_say(String(r["text"]))
 	if _fx != null:
 		_fx.call("pulse", self, "toastIn")
+	_add_close_button()
+
+## v0.109 墓园节点：从累积的死亡卡中抽三张、三选一召回一位先人（致敬原作"三选一"结构）。
+## 取回不移除墓园原件（衔尾蛇：先人可被反复召回）。空墓园给保底，不锁死流程。
+func _build_graveyard() -> void:
+	var garden := get_node_or_null("/root/GardenOfDead")
+	var pool: Array[Dictionary] = []
+	if garden != null:
+		pool = garden.call("roll_three")   # 用全局 RNG，墓园采样无需确定性
+	_head("墓园 · 召回先人", "这里长眠着每一位走到终局的你。从三张墓志里召回一张，它会陪你走完这一夜。")
+	_add_message()
+	if pool.is_empty():
+		_say("墓园空空，尚无人长眠。你还没有走到过终局——先去活下来，再来。")
+		var leave := UIFactory.button("离开墓园")
+		leave.pressed.connect(_close)
+		_panel.add_child(leave)
+		return
+	_say("黄昏：他们曾和你一样，走到烛火尽头。挑一个，带他再走一程。")
+	# 三选一按钮（复用 UIFactory，展示墓园卡的名字/费用/攻血/印记）
+	for i in range(pool.size()):
+		var rec: Dictionary = pool[i]
+		var label := _grave_card_label(rec)
+		var btn := UIFactory.button(label)
+		btn.custom_minimum_size = Vector2(0, 48)
+		btn.pressed.connect(_on_grave_pick.bind(i))
+		_panel.add_child(btn)
+	var skip := UIFactory.button("不召回，离开")
+	skip.pressed.connect(_close)
+	_panel.add_child(skip)
+	_grave_pool = pool
+
+func _grave_card_label(rec: Dictionary) -> String:
+	var nm := String(rec.get("name", rec.get("display_name", "无名氏")))
+	if nm.begins_with("死亡卡 · "):
+		nm = nm.trim_prefix("死亡卡 · ")
+	var atk := int(rec.get("attack", 0))
+	var hp := int(rec.get("health", 0))
+	var cost_cn := "0费"
+	var cost_v = rec.get("cost", {})
+	if typeof(cost_v) == TYPE_DICTIONARY and not (cost_v as Dictionary).is_empty():
+		var res := String((cost_v as Dictionary).get("resource", ""))
+		var res_label: String = String({"blood": "血", "bone": "骨", "energy": "能", "fuel": "燃"}.get(res, res))
+		cost_cn = "%s%d" % [res_label, int((cost_v as Dictionary).get("amount", 1))]
+	# 墓园记录的 sigils 是 SigilSet.snapshot() 的 Dictionary{ids, innate, transfer_count}
+	var sigs: Array = []
+	var sigv = rec.get("sigils", [])
+	if typeof(sigv) == TYPE_DICTIONARY:
+		sigs = (sigv as Dictionary).get("ids", [])
+	elif typeof(sigv) == TYPE_ARRAY:
+		sigs = sigv
+	var names: Array = []
+	for sid in sigs:
+		names.append(SigilCatalog.display_name(GameState.sigil_registry, String(sid)))
+	var s := "【%s】 · %s · 攻%d 血%d" % [nm, cost_cn, atk, hp]
+	if not names.is_empty():
+		s += " · 印[%s]" % ", ".join(PackedStringArray(names))
+	return s
+
+func _on_grave_pick(index: int) -> void:
+	if index < 0 or index >= _grave_pool.size():
+		return
+	var rec: Dictionary = _grave_pool[index]
+	var card: CardInstance = CardInstance.from_save_record(rec)
+	if card != null and _editor != null:
+		_editor.collection.add(card)
+	_sfx("cremation_reveal", 0.15)
+	_play_3d("play_cremation", true)
+	_clear_panel()
+	_head("召回 · 再走一程", "先人之卡已从墓园归来")
+	_add_message()
+	var nm := String(rec.get("name", "无名氏"))
+	if nm.begins_with("死亡卡 · "):
+		nm = nm.trim_prefix("死亡卡 · ")
+	var seq := int(rec.get("seq", 1))
+	_say("【%s】从墓园回到你身边（第 %d 次铭刻的先人）。他不会从墓园消失——轮回，本就是一次次重逢。" % [nm, seq])
+	if _fx != null:
+		_fx.call("pulse", self, "flameBurst")
+	# 关闭时 emit node_finished → MapScreen 统一刷新牌组/背包并写档
 	_add_close_button()
 
 func _build_cremation() -> void:

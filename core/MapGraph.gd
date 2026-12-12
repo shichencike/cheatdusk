@@ -18,6 +18,7 @@ const NODE_META := {
 	"steam_room":   {"label": "蒸汽水房", "icon": "campfire", "kind": "node"},
 	"lightning":    {"label": "引雷针",   "icon": "lightning", "kind": "node"},
 	"magic_circle": {"label": "魔法阵",   "icon": "magic",    "kind": "node"},
+	"graveyard":    {"label": "墓园",     "icon": "campfire", "kind": "event"},
 	"plague":       {"label": "瘟疫骑士", "icon": "boss", "kind": "boss"},
 	"death":        {"label": "死亡骑士", "icon": "boss", "kind": "boss"},
 	"famine":       {"label": "饥荒骑士", "icon": "boss", "kind": "boss"},
@@ -34,7 +35,7 @@ static func hash01(n: float, s: float = 0.0) -> float:
 ## boss 前一层强制强化（篝火/蒸汽水房），对应原作 boss 区前有营地。
 const NODE_TYPES: Array[String] = [
 	"battle", "battle", "event", "campfire", "merchant", "battle", "elite",
-	"battle", "steam_room", "lightning", "magic_circle", "event", "battle", "battle",
+	"battle", "steam_room", "lightning", "magic_circle", "event", "battle", "graveyard",
 ]
 
 ## 生成一张骑士章地图（移植已验证的 genLayout）：10 层，33 节点，分叉≥2，
