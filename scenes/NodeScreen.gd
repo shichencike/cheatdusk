@@ -221,9 +221,9 @@ func _do_steam(pool: String, index: int) -> void:
 func _build_lightning() -> void:
 	_head("引雷针", "闪电劈向造物：扛过去随机得一个印记，没扛住灰飞烟灭。看运气，不看血量。")
 	_panel.add_child(UIFactory.body_text("点击选中一张造物引雷："))
-	_card_picker(_on_lightning_pick)
+	_card_picker(_on_lightning_pick, false, true)  # v0.113：首领牌归墟不可进引雷针承受印记
 	_add_message()
-	_say("毁灭率逐次递增：0% → 25% → 50% → 75%，最多引雷 4 次；难度不影响闪电。")
+	_say("毁灭率逐次递增：0% → 25% → 50% → 75%，最多引雷 4 次；难度不影响闪电。死亡牌灵魂已死，承受不起印记，不可引雷。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
@@ -259,7 +259,7 @@ func _build_magic() -> void:
 	_panel.add_child(UIFactory.body_text("第 1 步：点击选供体（须带印记）"))
 	_card_picker(_on_magic_donor, true, true)
 	_add_message()
-	_say("受体最多接受 2 次转移；供体印记一次性全转。")
+	_say("受体最多接受 2 次转移；供体印记一次性全转。死亡牌不在此列——亡者承受不起印记。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)

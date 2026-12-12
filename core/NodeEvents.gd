@@ -69,6 +69,9 @@ func steam_soak(pool: String, index: int, choice: String = "random", difficulty:
 	var card := _get_card(pool, index)
 	if card == null:
 		return {"ok": false, "reason": "没有这张牌"}
+	# v0.113 死亡牌/首领牌不可浸泡：灵魂已死，不能再承受蒸汽强化（逻辑层兜底，UI 已过滤）
+	if not String(card.boss).is_empty():
+		return {"ok": false, "reason": "首领牌/死亡牌不可浸泡强化"}
 	var soak := card.soak_count
 	card.soak_count = soak + 1
 	# v0.112 随机方向：0.5 概率 +1 攻 / +2 血
@@ -104,6 +107,9 @@ func lightning_strike(pool: String, index: int) -> Dictionary:
 	var card := _get_card(pool, index)
 	if card == null:
 		return {"ok": false, "reason": "没有这张牌"}
+	# v0.113 死亡牌/首领牌不可引雷承受印记：灵魂已死，承受不起印记（逻辑层兜底，UI 已过滤）
+	if not String(card.boss).is_empty():
+		return {"ok": false, "reason": "首领牌/死亡牌不可引雷承受印记"}
 	var n := card.lightning_count
 	if n >= LIGHTNING_MAX:
 		return {"ok": false, "reason": "已达 4 次上限"}

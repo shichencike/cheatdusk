@@ -38,7 +38,7 @@ DragFlame.gd::GDScript::6329540300399863393::1796526036::0::1::::<>Control<><>0<
 ItemRuntime.gd::GDScript::5054231443739635695::1796988322::0::1::::ItemRuntime<>RefCounted<><>0<>0<><>::
 MapArt.gd::GDScript::4222143244137195372::1796549778::0::1::::MapArt<>RefCounted<><>0<>0<><>::
 MapGraph.gd::GDScript::5159849313965490742::1797070656::0::1::::MapGraph<>RefCounted<><>0<>0<><>::
-NodeEvents.gd::GDScript::7211759424244943589::1797075785::0::1::::NodeEvents<>RefCounted<><>0<>0<><>::
+NodeEvents.gd::GDScript::7211759424244943589::1797076279::0::1::::NodeEvents<>RefCounted<><>0<>0<><>::
 PawnMesh.gd::GDScript::3976172362685832462::1796562611::0::1::::<>Node3D<><>0<>0<><>::
 PerfGuard.gd::GDScript::5374781471473220325::1796563331::0::1::::<>RefCounted<><>0<>0<><>::
 Registry.gd::GDScript::7534428269792133719::1796517272::0::1::::Registry<>RefCounted<><>0<>0<><>::
@@ -139,7 +139,7 @@ MapStage3D.gd::GDScript::2157680440770575740::1796563380::0::1::::<>Node3D<><>0<
 MapStage3D.tscn::PackedScene::-1::1796562627::0::1::::<><><>0<>0<><>::res://scenes/MapStage3D.gd
 NewGameScreen.gd::GDScript::7056515719270782712::1796543592::0::1::::<>Control<><>0<>0<><>::
 NewGameScreen.tscn::PackedScene::4926384388446973::1796523024::0::1::::<><><>0<>0<><>::res://scenes/NewGameScreen.gd
-NodeScreen.gd::GDScript::4827920247009907112::1797075785::0::1::::<>Control<><>0<>0<><>::
+NodeScreen.gd::GDScript::4827920247009907112::1797076279::0::1::::<>Control<><>0<>0<><>::
 NodeScreen.tscn::PackedScene::4943242099203469::1796538433::0::1::::<><><>0<>0<><>::res://scenes/NodeScreen.gd
 NodeStage3D.gd::GDScript::5347562983676541717::1797070656::0::1::::<>Node3D<><>0<>0<><>::
 NodeStage3D.tscn::PackedScene::168070246868318568::1796814331::0::1::::<><><>0<>0<><>::res://scenes/NodeStage3D.gd
