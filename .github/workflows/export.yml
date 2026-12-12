@@ -19,23 +19,29 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: barichello/godot-ci:4.7.2
+    env:
+      # Actions 容器模式会把 HOME 改成 /github/home，导致 Godot 找不到
+      # 镜像预置在 /root 的导出模板、Java/SDK 配置与 debug keystore
+      HOME: /root
     steps:
       - name: 检出源码
         uses: actions/checkout@v4
 
       - name: 导入资源
-        run: godot --headless --path . --import 2>&1 | tail -5
+        run: godot --headless --path . --import
 
       - name: 导出 Android debug APK
         run: |
           mkdir -p build/android
-          godot --headless --path . --export-debug "Android" "build/android/${EXPORT_NAME}-debug.apk" 2>&1 | tail -8
+          godot --headless --path . --export-debug "Android" "build/android/${EXPORT_NAME}-debug.apk"
+          test -s "build/android/${EXPORT_NAME}-debug.apk"
           ls -lh build/android/
 
       - name: 导出 Windows exe
         run: |
           mkdir -p build/windows
-          godot --headless --path . --export-release "Windows Desktop" "build/windows/${EXPORT_NAME}.exe" 2>&1 | tail -8
+          godot --headless --path . --export-release "Windows Desktop" "build/windows/${EXPORT_NAME}.exe"
+          test -s "build/windows/${EXPORT_NAME}.exe"
           ls -lh build/windows/
 
       - name: 上传为 Actions 制品
