@@ -280,8 +280,9 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			if not _replaying:
 				_start_death_anim(payload)
 		"sacrifice":
-			# v0.104「献祭的重量」：不是"+N血"，是"永久失去了一个具体造物"。
-			# 三段反馈：血滴闪光 + 骨坛不可擦除的血骨痕迹 + 点名告别文案。
+			# v0.107「诸神黄昏·从容赴死」：献祭＝造物走向命定的终局（呼应黄昏台词
+			# "它们本就是为这一刻被带来的"）。保留 v0.104 三段重量反馈不破坏机制：
+			# 血滴闪光 + 骨坛不可擦除的血骨痕迹 + 点名告别文案。
 			_blood_flash = 1.0
 			var bft := create_tween()
 			bft.tween_property(self, "_blood_flash", 0.0, 0.7)
@@ -293,8 +294,8 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			if _stage3d != null:
 				_stage3d.call("add_sacrifice_mark", cnt - 1)   # 0-based 累计痕迹
 				_stage3d.call("altar_sacrifice_fx")
-			# 文案点名 + 永久 + 第几次，把"重量"钉进认知
-			_set_hint("永别了 %s · 永久失去（第 %d 次献祭）→ +%d 血" % [lost_name, cnt, val])
+			# 文案点名 + 命定赴死 + 永久 + 第几次，把"重量"钉进认知
+			_set_hint("永别了 %s · 为这一刻而来（第 %d 次献祭）· 永久 → +%d 血" % [lost_name, cnt, val])
 			queue_redraw()
 		"toast":
 			_set_hint(String(payload.get("text", "")))

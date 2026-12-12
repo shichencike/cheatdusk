@@ -78,7 +78,7 @@ func set_node_type(type: String) -> void:
 		"magic_circle":
 			_device = Factory.make_magic_circle(self, at, 1.35)
 		"merchant", "event":
-			# v0.106：商人/事件 = 黄昏焚烧铭刻（造卡仪式），摆焚炉而非书
+			# v0.107：商人/事件 = 诸神黄昏·焚尽重生（造卡仪式），摆焚炉而非书
 			_device = Factory.make_crematorium(self, at, 1.25)
 		_:
 			_device = Factory.make_book(self, at, 1.6)
@@ -191,7 +191,7 @@ func play_magic(transferred: bool) -> void:
 	if transferred:
 		_shatter_plaque()
 
-## v0.106 焚烧铭刻演出（黄昏的造卡仪式）。
+## v0.107 诸神黄昏演出：赴死→焚尽→灰烬重生（微型末日循环）。
 ## deposited=false：供体牌落到炉前（投入）；deposited=true：火舌窜起→牌焦碎下沉→灰烬升腾→炉膛余辉。
 ## 音效由 NodeScreen 侧四段驱动，这里只负责 3D 视觉（原作"实物声+实物动作"双通道）。
 func play_cremation(deposited: bool) -> void:

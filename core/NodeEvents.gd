@@ -21,7 +21,7 @@ var _enhancer: SigilEnhancer
 var _rng: Callable = Callable()
 var _logger: Node = null
 
-## v0.106 焚烧铭刻账本：逐条记下每次"烧掉供体→灰烬铸出新卡"的不可逆转化。
+## v0.107 诸神黄昏轮回账本：逐条记下每次"造物赴死→焚尽→灰烬重生新卡"的不可逆循环。
 ## 与原作四冥刻者"专属工具+动作+不可逆转化+感官签名"结构致敬，本作原创，非原作设定。
 var cremation_ledger: Array = []
 
@@ -179,7 +179,8 @@ func resolve_event(node_type: String, side: String = "") -> Dictionary:
 	_log("info", "节点事件 %s：%s" % [node_type, text])
 	return {"ok": true, "text": text, "granted_id": granted_id, "granted_name": granted_name}
 
-## v0.106 焚烧铭刻（黄昏的专属造卡方式）——致敬原作"每位冥刻者有自己的铭刻方式"。
+## v0.107 诸神黄昏·焚尽重生（造卡）——一次微型诸神黄昏：赴死→焚尽→重生。
+## 内核是"毁灭即重生"的循环（rök=命运），不是"铭刻手艺"；函数名 cremate_inscribe 保留兼容。
 ##  irreversible：供体造物被永久烧尽（从牌组/背包真移除），灰烬中铸出新卡。
 ## 供体优先取自背包，其次牌组；都不存在供体时返回 ok=false，UI 走保底不锁死流程。
 ## side 决定铸出的新卡流派（王牌 reward id），与 resolve_event 的奖励池一致，不造新数值。
@@ -207,7 +208,7 @@ func cremate_inscribe(donor_pool: String, donor_index: int, side: String = "") -
 		"granted": granted,
 	}
 	cremation_ledger.append(record)
-	_log("info", "焚烧铭刻：烧尽 %s，灰烬铸出 %s（第 %d 次）" % [
+	_log("info", "诸神黄昏·焚尽重生：%s 走到终局化灰，灰烬里重生 %s（第 %d 次轮回）" % [
 		donor_name, new_name, int(record["seq"])])
 	return {
 		"ok": true, "donor_name": donor_name, "donor_id": donor_id,
@@ -215,7 +216,7 @@ func cremate_inscribe(donor_pool: String, donor_index: int, side: String = "") -
 		"seq": int(record["seq"]), "ledger_count": cremation_ledger.size(),
 	}
 
-## 是否具备焚烧铭刻条件（背包或牌组有非首领供体，且背包有空位接新卡）。
+## 是否具备焚尽重生条件（背包或牌组有非首领供体，且背包有空位接新卡）。
 func can_cremate() -> bool:
 	if not _editor.collection.can_add():
 		return false

@@ -752,7 +752,7 @@ static func make_magic_circle(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.
 	return root
 
 ## v0.106 焚炉（黄昏的造卡工具）——八角石炉座 + 铜边 + 炭火盆 + 炉膛辉光 + 悬浮待烧立牌 + 灰烬漩涡。
-## 致敬原作"冥刻者有专属造卡工具"：莱西相机/格里莫拉羽毛笔/P03扫描仪/蔓尼菲科画笔 → 黄昏焚炉。
+## v0.107 framing：焚炉＝诸神黄昏"焚尽→重生"循环的火，非"冥刻者专属手艺"（不堆北欧符号）。
 ## meta: glow=炉膛辉光, flames=火舌数组, ash=灰烬粒子数组, plaque=供体立牌, crucible=火盆。
 static func make_crematorium(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.0), s: float = 1.0) -> Node3D:
 	var root := Node3D.new()

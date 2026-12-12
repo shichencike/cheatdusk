@@ -304,10 +304,11 @@ func _on_magic_receiver(pool: String, index: int) -> void:
 		_say("转移失败：%s" % String(r["reason"]))
 	_add_close_button()
 
-# ---------- 商人 / 事件 → v0.106 黄昏焚烧铭刻（造卡仪式） ----------
-## 原作每位冥刻者有专属造卡方式：莱西拍照、格里莫拉抄墓志、P03扫CPU、蔓尼菲科绘画。
-## 本作黄昏=焚烧铭刻者：把一枚造物投入焚炉永久烧尽，灰烬中铸出新卡。
-## 有供体则走仪式（选造物→烧→铸新卡）；无供体/背包满则保底走原 resolve_event，不锁死流程。
+# ---------- 商人 / 事件 → v0.107 诸神黄昏母题（焚尽→重生） ----------
+## 诸神黄昏的内核不是"火"，是"赴死→焚尽→重生"的命运循环（rök=命运）。
+## 造卡＝一次微型诸神黄昏：一枚造物走向终局、被火吞没，灰烬里重生出新造物。
+## 不堆狼/蛇/彩虹桥符号（那是外壳）；靠文案+音效+已有焚炉演出兑现"毁灭即重生"。
+## 有供体则走仪式（选造物→赴死焚尽→重生新卡）；无供体/背包满则保底走原 resolve_event，不锁死流程。
 func _build_event() -> void:
 	if _events.can_cremate():
 		_build_cremation()
@@ -324,11 +325,11 @@ func _legacy_event() -> void:
 	_add_close_button()
 
 func _build_cremation() -> void:
-	_head("焚炉 · 黄昏的铭刻", "黄昏抬手：把一枚造物投入火里，烧尽它，灰烬里会浮出新的牌。")
-	_panel.add_child(UIFactory.body_text("第 1 步：挑一枚造物作为燃料（将永久烧尽，不会回来）。"))
+	_head("焚尽 · 灰烬里的新生", "黄昏抬手：让一枚造物走到它的终局，投入火里。烧尽之后，灰烬里会浮出新的牌。")
+	_panel.add_child(UIFactory.body_text("第 1 步：挑一枚造物送向终局（它将永久化为灰，不会回来）。"))
 	_card_picker(_on_cremation_pick, false, true)
 	_add_message()
-	_say("黄昏从不白给牌。要得到，先得有东西化为灰。")
+	_say("黄昏：天亮之前，总有些东西要走到头。烧尽的，会从灰里重生。")
 	var skip := UIFactory.button("不烧了，离开")
 	skip.pressed.connect(_close)
 	_panel.add_child(skip)
@@ -340,7 +341,7 @@ func _on_cremation_pick(pool: String, index: int) -> void:
 	_play_3d("play_cremation", false)   # 投入 + 引燃
 	var r: Dictionary = _events.cremate_inscribe(pool, index, GameState.side_deck)
 	_clear_panel()
-	_head("焚炉 · 灰烬铸牌", "不可逆的转化")
+	_head("灰烬 · 重生", "毁灭不是终点，是另一场开始")
 	_add_message()
 	if r["ok"]:
 		# 四段音效签名：火燃→焦裂→灰簌→浮现（仪式感，对齐 IGF 音效奖原则）
@@ -348,7 +349,7 @@ func _on_cremation_pick(pool: String, index: int) -> void:
 		_sfx("cremation_ash", 0.5)
 		_sfx("cremation_reveal", 0.8)
 		_play_3d("play_cremation", true)   # 焦裂 + 化灰 + 新卡浮现
-		_say("永别了 %s——它已烧成灰，再不会回到牌组。灰烬缓缓聚拢，浮出【%s】。（黄昏第 %d 次铭刻）" % [
+		_say("%s 走到了它的终局，化入灰烬。而灰烬里，【%s】重生——旧的不曾真正消失，只是换了模样。（第 %d 次轮回）" % [
 			String(r["donor_name"]), String(r["result_name"]), int(r["seq"])])
 		if _fx != null:
 			_fx.call("pulse", self, "flameBurst")

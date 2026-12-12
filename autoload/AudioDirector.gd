@@ -76,7 +76,7 @@ func _build_all() -> void:
 	_cache["defeat"] = _descend(220.0, 0.9, 0.5)             # 失败
 	_cache["victory"] = _ascend(0.7)                         # 胜利
 	_cache["flame"] = _noise(0.5, 2.5, 0.06)                 # 火焰底噪（可循环）
-	# v0.106 焚烧铭刻四段签名（黄昏造卡仪式）：火燃呼啸→纸裂→灰簌→铸牌浮现
+	# v0.107 诸神黄昏·焚尽重生四段签名：火燃呼啸→纸裂→灰簌→铸牌浮现（毁灭即重生）
 	_cache["cremation_ignite"] = _cremation_ignite()         # 0-.45s 呼一声窜火
 	_cache["cremation_crackle"] = _cremation_crackle()       # 焦裂噼啪
 	_cache["cremation_ash"] = _noise(0.5, 6.0, 0.10)         # 灰烬簌簌
@@ -152,7 +152,7 @@ func _sacrifice() -> AudioStreamWAV:
 			out += (randf() * 2.0 - 1.0) * 0.35 * exp(-st * 9.0)   # 湿溅
 		return clampf(out, -1.0, 1.0) * 0.9)
 
-## v0.106 焚烧铭刻 · 第一段：引燃呼啸（低频风声抬升 + 噪声爆燃）。
+## v0.107 焚尽重生 · 第一段：引燃呼啸（低频风声抬升 + 噪声爆燃）。
 func _cremation_ignite() -> AudioStreamWAV:
 	return _render(0.45, func(t: float) -> float:
 		var rise: float = clampf(t / 0.16, 0.0, 1.0)
@@ -160,7 +160,7 @@ func _cremation_ignite() -> AudioStreamWAV:
 		out += sin(TAU * (90.0 + 60.0 * rise) * t) * 0.22 * exp(-t * 5.5)
 		return out)
 
-## v0.106 焚烧铭刻 · 第二段：纸张焦裂（一串短促噼啪，间隔递减）。
+## v0.107 焚尽重生 · 第二段：纸张焦裂（一串短促噼啪，间隔递减）。
 func _cremation_crackle() -> AudioStreamWAV:
 	return _render(0.55, func(t: float) -> float:
 		var out: float = 0.0
@@ -172,7 +172,7 @@ func _cremation_crackle() -> AudioStreamWAV:
 		out += (randf() * 2.0 - 1.0) * 0.05 * exp(-t * 4.0)   # 底火
 		return out)
 
-## v0.106 焚烧铭刻 · 第四段：新卡从灰烬浮现（清脆上扬三音 + 一点余烬底噪）。
+## v0.107 焚尽重生 · 第四段：新卡从灰烬浮现（清脆上扬三音 + 一点余烬底噪）。
 func _cremation_reveal() -> AudioStreamWAV:
 	return _render(0.7, func(t: float) -> float:
 		var notes := [392.0, 523.25, 659.25]   # G4 C5 E5，上行澄澈
