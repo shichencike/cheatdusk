@@ -467,36 +467,43 @@ func ring_bell() -> void:
 ## ItemRuntime 仍由 Battle 权威管理；这里只管实体视觉（挥击动画/可用态明暗）。
 ## 点击派发：BattleScreen 把锤子的屏幕投影热区映射到 _on_hammer，再调 hammer_tap() 演出。
 
-## 挥锤演出：锤头抬起 → 猛砸 → 回位（配合 BattleScreen 的砸毁结算）。
+## 挥锤演出：锤子后仰蓄力 → 猛砸 → 回位（配合 BattleScreen 的砸毁结算）。
+## v0.117：真 3D 锤子后，绕 rest_rotation_x 摆动；锤头组额外缩放脉冲。
 func hammer_tap() -> void:
 	if _hammer3d == null:
 		return
 	var head: Node3D = _hammer3d.get_meta("head") as Node3D if _hammer3d.has_meta("head") else null
-	var body: Node3D = _hammer3d.get_meta("body") as Node3D if _hammer3d.has_meta("body") else null
+	var rest_x := float(_hammer3d.get_meta("rest_rotation_x")) if _hammer3d.has_meta("rest_rotation_x") else 0.10
 	var tw := create_tween()
-	# 整体后仰蓄力 → 前砸 → 回弹
-	tw.tween_property(_hammer3d, "rotation:x", -0.5, 0.12).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(_hammer3d, "rotation:x", 0.35, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(_hammer3d, "rotation:x", 0.0, 0.22).set_trans(Tween.TRANS_BOUNCE)
+	tw.tween_property(_hammer3d, "rotation:x", rest_x - 0.42, 0.12).set_trans(Tween.TRANS_QUAD)   # 抬起蓄力
+	tw.tween_property(_hammer3d, "rotation:x", rest_x + 0.30, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)  # 前砸
+	tw.tween_property(_hammer3d, "rotation:x", rest_x, 0.22).set_trans(Tween.TRANS_BOUNCE)          # 回位
 	if head != null:
 		var htw := create_tween()
-		htw.tween_property(head, "scale", Vector3(1.25, 1.25, 1.25), 0.10)
+		htw.tween_property(head, "scale", Vector3(1.18, 1.18, 1.18), 0.10)
 		htw.tween_property(head, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BOUNCE)
-	if body != null:
-		var btw := create_tween()
-		btw.tween_property(body, "rotation:z", 0.18, 0.10)
-		btw.tween_property(body, "rotation:z", 0.0, 0.25).set_trans(Tween.TRANS_BOUNCE)
 
 ## 锤子本回合是否可用：用尽则整体压暗（视觉反馈，与顶栏按钮 disabled 一致）。
+## v0.117：真 3D 锤子由多部件组成，遍历所有网格材质统一明暗（缓存原色避免叠加失真）。
 func set_hammer_available(available: bool) -> void:
 	if _hammer3d == null:
 		return
 	_hammer3d.set_meta("usable", available)
-	var plate: MeshInstance3D = _hammer3d.get_meta("body") as MeshInstance3D if _hammer3d.has_meta("body") else null
-	if plate != null:
-		var mat := plate.material_override as StandardMaterial3D
-		if mat != null:
-			mat.albedo_color = Color(1, 1, 1) if available else Color(0.42, 0.38, 0.34)
+	_dim_hammer_tree(_hammer3d, available)
+
+func _dim_hammer_tree(node: Node, available: bool) -> void:
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			var mat := (child as MeshInstance3D).material_override as StandardMaterial3D
+			if mat != null:
+				if not mat.has_meta("base_albedo"):
+					mat.set_meta("base_albedo", mat.albedo_color)
+					mat.set_meta("base_emission", mat.emission)
+				var base: Color = mat.get_meta("base_albedo")
+				mat.albedo_color = base if available else base * 0.38
+				var be: Color = mat.get_meta("base_emission")
+				mat.emission = be if available else be * 0.30
+		_dim_hammer_tree(child, available)
 
 ## 锤子在世界坐标的位置（供 BattleScreen 投影成屏幕点击热区）。
 func hammer_world() -> Vector3:

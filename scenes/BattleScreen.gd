@@ -710,10 +710,12 @@ func _draw_right_panel() -> void:
 		var lcol := C_GOLD if can_use else Color(C_PAPER_D, 0.7)
 		draw_string(font, Vector2(px, py + 4), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, lcol)
 		_stage3d.call("set_hammer_available", can_use)
-		# 高亮可用态：在锤子投影处画一圈微光，提示"这是可点的实物"
+		# v0.117：可用态提示改为锤子脚下贴地柔光（不再用方框框住实物，避免网页热区感）。
 		if can_use and _hammer_hotspot.size.x > 0:
-			var hr := _hammer_hotspot.grow(6.0)
-			draw_rect(hr, Color(0.98, 0.78, 0.30, 0.16), false, 1.5)
+			var base := Vector2(_hammer_hotspot.position.x + _hammer_hotspot.size.x * 0.5,
+				_hammer_hotspot.position.y + _hammer_hotspot.size.y * 0.88)
+			for i in range(3):
+				draw_circle(base, 24.0 - i * 7.0, Color(0.98, 0.78, 0.30, 0.11 - i * 0.025))
 	else:
 		# 纯 2D 回退：简化道具条（不画 CRT 大屏），点击走顶栏锤子按钮 / 这里的热区。
 		_draw_item_screen(Rect2(px, py, inner_w, s.size.y * 0.4), font)
