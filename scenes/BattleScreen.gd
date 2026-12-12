@@ -45,6 +45,14 @@ const CRT_FRAME := Color("6b4f1c")       # 金属边框（同黄铜暗）
 var battle: Battle = null
 var _fx: Node = null
 var _logger: Node = null
+var _audio: Node = null   # v0.104 音效系统（AudioDirector autoload）
+
+## v0.104：统一音效出口——autoload 缺失/失败都静默降级，绝不影响玩法。
+func _sfx(id: String, volume: float = 1.0, pitch: float = 1.0) -> void:
+	if _audio == null:
+		_audio = get_node_or_null("/root/AudioDirector")
+	if _audio != null and _audio.has_method("play"):
+		_audio.call("play", id, volume, pitch)
 
 var _hand_area: Control = null
 var _info_panel: PanelContainer = null
@@ -129,6 +137,8 @@ var _replay_hit: Dictionary = {}       # 命中特效 {row,col,dmg,killed,side}
 var _replay_hit_t: float = 0.0         # 命中特效进度 0→1
 var _replay_scale_target: float = 0.0  # 天平本步目标值（砝码落下）
 var _replay_over_result: String = ""   # 回放期间暂存的战斗结果，播完再 emit
+var _replay_over_sfx: bool = false     # v0.104 回放期间胜负音是否已播（去重）
+var _last_draw_sfx: int = 0            # v0.104 抽牌音节流（ms）
 
 # ---- v0.90 全局死亡动画：任何造物死亡（攻击/献祭/酸雨/锤子）都画碎裂+下沉+血迹 ----
 # 与敲铃回放的碎裂独立；回放期间不重复画（回放已有命中碎裂）。
@@ -185,6 +195,9 @@ func _ensure_stage3d() -> void:
 	_reposition_ui()
 	_rebuild_info_style()
 	_sync_board_cards_3d()
+	# v0.104：3D 层就位后重刷资源标签——setup() 早于 3D 创建时曾走 2D 兜底文本，
+	# 这里切回"状态物件化"的精简版（第X夜·天气），避免顶部数字重复桌面物件读数。
+	_refresh_all()
 	# v0.82：告知玩家方向键光标导航（原作 point-and-click 的键盘版）；教学导演的提示会覆盖它
 	_set_hint("方向键 ↑↓←→ 移动光标查看桌面 · Enter 看详情")
 	queue_redraw()
@@ -234,8 +247,14 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			if _replaying:
 				# v0.87：回放未播完，暂存结果，等演出结束再 emit（避免提前跳场景）
 				_replay_over_result = String(payload.get("result", ""))
+				# 音效先响（声音跟着天平落定，不必等画面 banner）；由 _finish_replay 去重。
+				if not _replay_over_sfx:
+					_replay_over_sfx = true
+					_sfx("victory" if _replay_over_result == "win" else "defeat", 0.9)
 				return
-			_show_banner("胜利！" if String(payload.get("result", "")) == "win" else "战败…")
+			var won: bool = String(payload.get("result", "")) == "win"
+			_sfx("victory" if won else "defeat", 0.9)   # v0.104 胜负音
+			_show_banner("胜利！" if won else "战败…")
 			battle_over.emit(String(payload.get("result", "")))
 		"scale_changed":
 			if _replaying:
@@ -254,20 +273,37 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 				st.tween_method(Callable(_stage3d, "set_scale_value"), _scale_display, target, 0.85)
 				if _stage3d.has_method("set_scale_weights"):
 					st.finished.connect(func(): _stage3d.call("set_scale_weights", target))
+			_sfx("scale_weight", 0.8)   # v0.104 砝码落盘（牙齿砝码的清脆声）
 			queue_redraw()
 		"creature_death":
 			# v0.90 全局死亡动画；敲铃回放期间由回放自己的碎裂演出负责，不重复画。
 			if not _replaying:
 				_start_death_anim(payload)
 		"sacrifice":
-			# 献祭反馈：血滴格闪光 + 提示贡献的血量
+			# v0.104「献祭的重量」：不是"+N血"，是"永久失去了一个具体造物"。
+			# 三段反馈：血滴闪光 + 骨坛不可擦除的血骨痕迹 + 点名告别文案。
 			_blood_flash = 1.0
 			var bft := create_tween()
-			bft.tween_property(self, "_blood_flash", 0.0, 0.55)
-			_set_hint("献祭 → +%d 血" % int(payload.get("value", 0)))
+			bft.tween_property(self, "_blood_flash", 0.0, 0.7)
+			var lost_name := String(payload.get("name", "造物"))
+			var cnt := int(payload.get("count", 1))
+			var val := int(payload.get("value", 0))
+			# 听觉重量：吱叫→闷响→湿溅，三段献祭声（每次献祭都响，轻微变调避免重复感）
+			_sfx("sacrifice", 1.0, 0.94 + float(cnt % 3) * 0.04)
+			if _stage3d != null:
+				_stage3d.call("add_sacrifice_mark", cnt - 1)   # 0-based 累计痕迹
+				_stage3d.call("altar_sacrifice_fx")
+			# 文案点名 + 永久 + 第几次，把"重量"钉进认知
+			_set_hint("永别了 %s · 永久失去（第 %d 次献祭）→ +%d 血" % [lost_name, cnt, val])
 			queue_redraw()
 		"toast":
 			_set_hint(String(payload.get("text", "")))
+		"draw":
+			# v0.104 抽牌声：0.12s 内合并多张，避免一回合抽满手牌时响成一片
+			var now := Time.get_ticks_msec()
+			if now - _last_draw_sfx > 120:
+				_last_draw_sfx = now
+				_sfx("draw", 0.5)
 		"draw_fatigue":
 			_set_hint("牌堆耗尽——疲劳！")
 		_:
@@ -2124,6 +2160,7 @@ func _try_play(hand_index: int, lane_index: int) -> void:
 		_altar_focused = false
 		_slam_slot = lane_index
 		_slam_flash = 1.0
+		_sfx("card_place", 0.9)   # v0.104 出牌落位的实体声
 		# v0.102：献祭结算完，镜头从骨坛低头位平滑回基准，再播出牌落位轻推。
 		# v0.97：出牌落格 → 镜头随落点轻微推近回弹（原作落牌的实体手感）
 		if _stage3d != null:
@@ -2239,6 +2276,7 @@ func _on_bell() -> void:
 		tutorial.call("on_bell")
 	_bell_button.disabled = true
 	_bell_flash = 1.0
+	_sfx("turn_bell", 0.85)   # v0.104 敲铃结算
 	if _stage3d != null and _stage3d.has_method("ring_bell"):
 		_stage3d.call("ring_bell")
 	var tw := create_tween()
@@ -2251,6 +2289,7 @@ func _on_bell() -> void:
 	# 会被暂存，避免天平提前倾斜、战斗提前跳转。结算完用时间线逐帧演出。
 	_replaying = true
 	_replay_over_result = ""
+	_replay_over_sfx = false
 	battle.resolve_turn()
 	var timeline: Array = battle.fx_timeline.duplicate(true)
 	if timeline.is_empty() or (_fx != null and bool(_fx.call("is_reduced_motion"))):
@@ -2414,6 +2453,10 @@ func _finish_replay() -> void:
 	if not _replay_over_result.is_empty():
 		var res := _replay_over_result
 		_replay_over_result = ""
+		# 胜负音若回放期间已响则不重复（非回放路径在事件分支已播）
+		if not _replay_over_sfx:
+			_sfx("victory" if res == "win" else "defeat", 0.9)
+		_replay_over_sfx = false
 		_show_banner("胜利！" if res == "win" else "战败…")
 		battle_over.emit(res)
 	queue_redraw()
@@ -2511,10 +2554,16 @@ func _refresh_all() -> void:
 	var r := battle.resources
 	# v0.88：检测能量变化，驱动显示屏恢复/上限解锁动画
 	_detect_energy_change(r)
-	# v0.81：左侧 2D 资源栏撤退后，全部读数集中在顶部一行 HUD（不丢任何信息）
-	_resource_label.text = "回合%d · 天平%+d · 血%d 骨%d 燃%d 能%d/%d · %s · 烛%d" % [
-		battle.turn, battle.scale, r.blood, r.bone, r.fuel, r.energy, r.energy_cap,
-		String(battle.weather.get("name", "无")), battle.player_candles]
+	# v0.104 状态物件化：作者第一原则"仅用游戏内物件表示状态，无UI"。
+	# 血/骨/燃/能/天平已在桌面物件化（_draw_left_3d 天平纸签+能量屏+资源条、桌边记命蜡烛）。
+	# 顶部只留无法物件化的最小信息——回合数 + 天气；不再用数字重复桌面物件已有的状态。
+	if _stage3d != null:
+		_resource_label.text = "第 %d 夜 · %s" % [battle.turn, String(battle.weather.get("name", "无"))]
+	else:
+		# 纯 2D 回退无 3D 物件，保留完整读数兜底（不丢信息）
+		_resource_label.text = "回合%d · 天平%+d · 血%d 骨%d 燃%d 能%d/%d · %s · 烛%d" % [
+			battle.turn, battle.scale, r.blood, r.bone, r.fuel, r.energy, r.energy_cap,
+			String(battle.weather.get("name", "无")), battle.player_candles]
 	# 锤子按钮（全章节可用）
 	if _hammer_button == null:
 		_hammer_button = _make_tool_button(ICON_HAMMER, "锤子（1次）", C_BLOOD)

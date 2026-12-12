@@ -17,6 +17,7 @@ var _life_candles: Node3D = null
 var _board_cards: Node3D = null
 var _book3d: Node3D = null
 var _altar3d: Node3D = null       # v0.102 献祭骨坛（低头献祭机位的焦点）
+var _sacrifice_marks: Array = []  # v0.104 骨坛外环累积的献祭痕迹（每件永久造物一枚）
 var _built: bool = false
 
 # ==================== v0.97 镜头状态机（原作「会动的镜头」） ====================
@@ -401,6 +402,34 @@ func altar_world() -> Vector3:
 	# 锚点与 make_bone_altar 的 at 参数同源，是真值。
 	return region_anchor("altar")
 
+## v0.104「献祭的重量」：永久失去一个造物 → 骨坛外环加一枚不可擦除的血骨痕迹。
+## 一局内累积，镜头低头时肉眼可见"我献祭了多少"，是物件化的牺牲账本。
+func add_sacrifice_mark(index: int) -> void:
+	if _altar3d == null:
+		return
+	# 同一 index 不重复堆（重连/回放去重）
+	for m in _sacrifice_marks:
+		if is_instance_valid(m) and int(m.get_meta("mark_index", -1)) == index:
+			return
+	var fx := Factory.add_sacrifice_mark(_altar3d, index)
+	if fx == null:
+		return
+	fx.set_meta("mark_index", index)
+	_sacrifice_marks.append(fx)
+	# 新痕迹从暗到亮"钉入"坛沿，给不可逆一个落定的顿点
+	fx.scale = Vector3(0.4, 0.4, 0.4)
+	var tw := create_tween()
+	tw.tween_property(fx, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func clear_sacrifice_marks() -> void:
+	for m in _sacrifice_marks:
+		if is_instance_valid(m):
+			m.queue_free()
+	_sacrifice_marks.clear()
+
+func sacrifice_mark_count() -> int:
+	return _sacrifice_marks.size()
+
 ## 骨坛献祭血溅演出：在坛面闪现卡影+血迹，短生命周期后自动清理。
 func altar_sacrifice_fx() -> void:
 	if _altar3d == null:
@@ -483,6 +512,7 @@ func scene_report() -> Dictionary:
 		"has_book": _book3d != null,
 		"has_altar": _altar3d != null,
 		"altar_world": altar_world(),
+		"sacrifice_marks": _sacrifice_marks.size(),   # v0.104 献祭重量：坛沿累积痕迹数
 		# v0.102 预设机位层
 		"preset_w": _ps_w,
 		"preset_pos": _ps_pos,

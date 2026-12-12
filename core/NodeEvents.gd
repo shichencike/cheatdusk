@@ -21,6 +21,10 @@ var _enhancer: SigilEnhancer
 var _rng: Callable = Callable()
 var _logger: Node = null
 
+## v0.106 焚烧铭刻账本：逐条记下每次"烧掉供体→灰烬铸出新卡"的不可逆转化。
+## 与原作四冥刻者"专属工具+动作+不可逆转化+感官签名"结构致敬，本作原创，非原作设定。
+var cremation_ledger: Array = []
+
 func _init(editor: DeckEditor, registry: SigilRegistry, rng: Callable = Callable(), logger: Node = null) -> void:
 	_editor = editor
 	_registry = registry
@@ -174,6 +178,53 @@ func resolve_event(node_type: String, side: String = "") -> Dictionary:
 			text += "（获得卡牌：%s）" % granted_name
 	_log("info", "节点事件 %s：%s" % [node_type, text])
 	return {"ok": true, "text": text, "granted_id": granted_id, "granted_name": granted_name}
+
+## v0.106 焚烧铭刻（黄昏的专属造卡方式）——致敬原作"每位冥刻者有自己的铭刻方式"。
+##  irreversible：供体造物被永久烧尽（从牌组/背包真移除），灰烬中铸出新卡。
+## 供体优先取自背包，其次牌组；都不存在供体时返回 ok=false，UI 走保底不锁死流程。
+## side 决定铸出的新卡流派（王牌 reward id），与 resolve_event 的奖励池一致，不造新数值。
+func cremate_inscribe(donor_pool: String, donor_index: int, side: String = "") -> Dictionary:
+	var donor := _get_card(donor_pool, donor_index)
+	if donor == null:
+		return {"ok": false, "reason": "没有可投入焚炉的造物"}
+	# 首领牌不可作供体（与魔法阵一致，保护剧情牌）
+	if not String(donor.boss).is_empty():
+		return {"ok": false, "reason": "首领牌不可投入焚炉"}
+	var donor_name := card_display_name(donor)
+	var donor_id := donor.template_id
+	# 永久烧尽供体
+	_remove_card(donor_pool, donor_index)
+	# 灰烬中铸出新卡：王牌 reward id，与原给牌逻辑同池
+	var new_id := _pick_reward_id(side)
+	var new_card := CardInstance.new(new_id)
+	var new_name := card_display_name(new_card)
+	var granted := _editor.collection.add(new_card)
+	# 账本：不可逆转化的证据
+	var record := {
+		"seq": cremation_ledger.size() + 1,
+		"donor_name": donor_name, "donor_id": donor_id,
+		"result_name": new_name, "result_id": new_id,
+		"granted": granted,
+	}
+	cremation_ledger.append(record)
+	_log("info", "焚烧铭刻：烧尽 %s，灰烬铸出 %s（第 %d 次）" % [
+		donor_name, new_name, int(record["seq"])])
+	return {
+		"ok": true, "donor_name": donor_name, "donor_id": donor_id,
+		"result_name": new_name, "result_id": new_id, "granted": granted,
+		"seq": int(record["seq"]), "ledger_count": cremation_ledger.size(),
+	}
+
+## 是否具备焚烧铭刻条件（背包或牌组有非首领供体，且背包有空位接新卡）。
+func can_cremate() -> bool:
+	if not _editor.collection.can_add():
+		return false
+	for pool in ["collection", "deck"]:
+		var arr: Array = (_editor.collection.cards if pool == "collection" else _editor.deck.cards)
+		for card in arr:
+			if String((card as CardInstance).boss).is_empty():
+				return true
+	return false
 
 func _pick_reward_id(side: String) -> String:
 	match side:

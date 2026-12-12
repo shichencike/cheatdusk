@@ -304,8 +304,17 @@ func _on_magic_receiver(pool: String, index: int) -> void:
 		_say("转移失败：%s" % String(r["reason"]))
 	_add_close_button()
 
-# ---------- 商人 / 事件 ----------
+# ---------- 商人 / 事件 → v0.106 黄昏焚烧铭刻（造卡仪式） ----------
+## 原作每位冥刻者有专属造卡方式：莱西拍照、格里莫拉抄墓志、P03扫CPU、蔓尼菲科绘画。
+## 本作黄昏=焚烧铭刻者：把一枚造物投入焚炉永久烧尽，灰烬中铸出新卡。
+## 有供体则走仪式（选造物→烧→铸新卡）；无供体/背包满则保底走原 resolve_event，不锁死流程。
 func _build_event() -> void:
+	if _events.can_cremate():
+		_build_cremation()
+	else:
+		_legacy_event()
+
+func _legacy_event() -> void:
 	_head("路遇" if _node_type == "event" else "商人", "（点击继续）")
 	var r: Dictionary = _events.resolve_event(_node_type, GameState.side_deck)
 	_add_message()
@@ -313,6 +322,50 @@ func _build_event() -> void:
 	if _fx != null:
 		_fx.call("pulse", self, "toastIn")
 	_add_close_button()
+
+func _build_cremation() -> void:
+	_head("焚炉 · 黄昏的铭刻", "黄昏抬手：把一枚造物投入火里，烧尽它，灰烬里会浮出新的牌。")
+	_panel.add_child(UIFactory.body_text("第 1 步：挑一枚造物作为燃料（将永久烧尽，不会回来）。"))
+	_card_picker(_on_cremation_pick, false, true)
+	_add_message()
+	_say("黄昏从不白给牌。要得到，先得有东西化为灰。")
+	var skip := UIFactory.button("不烧了，离开")
+	skip.pressed.connect(_close)
+	_panel.add_child(skip)
+
+func _on_cremation_pick(pool: String, index: int) -> void:
+	var donor := _events._get_card(pool, index)
+	var donor_name := _events.card_display_name(donor) if donor != null else "造物"
+	_sfx("cremation_ignite")
+	_play_3d("play_cremation", false)   # 投入 + 引燃
+	var r: Dictionary = _events.cremate_inscribe(pool, index, GameState.side_deck)
+	_clear_panel()
+	_head("焚炉 · 灰烬铸牌", "不可逆的转化")
+	_add_message()
+	if r["ok"]:
+		# 四段音效签名：火燃→焦裂→灰簌→浮现（仪式感，对齐 IGF 音效奖原则）
+		_sfx("cremation_crackle", 0.22)
+		_sfx("cremation_ash", 0.5)
+		_sfx("cremation_reveal", 0.8)
+		_play_3d("play_cremation", true)   # 焦裂 + 化灰 + 新卡浮现
+		_say("永别了 %s——它已烧成灰，再不会回到牌组。灰烬缓缓聚拢，浮出【%s】。（黄昏第 %d 次铭刻）" % [
+			String(r["donor_name"]), String(r["result_name"]), int(r["seq"])])
+		if _fx != null:
+			_fx.call("pulse", self, "flameBurst")
+	else:
+		_say(String(r.get("reason", "焚烧未能进行")))
+	_add_close_button()
+
+## 音效统一出口：autoload 缺席时静默降级（同 BattleScreen._sfx）。
+func _sfx(id: String, delay: float = 0.0) -> void:
+	var audio := get_node_or_null("/root/AudioDirector")
+	if audio == null or not audio.has_method("play"):
+		return
+	if delay > 0.0:
+		await get_tree().create_timer(delay).timeout
+		if not is_instance_valid(self):
+			return
+	audio.call("play", id)
 
 # ---------- 关闭 ----------
 func _add_close_button() -> void:

@@ -21,6 +21,7 @@ DialogueDirector="*res://autoload/DialogueDirector.gd"
 DialogueBox="*res://scenes/DialogueBox.gd"
 CrashGuard="*res://autoload/CrashGuard.gd"
 FXDirector="*res://autoload/FXDirector.gd"
+AudioDirector="*res://autoload/AudioDirector.gd"
 
 [rendering]
 textures/vram_compression/import_etc2_astc=true

@@ -47,7 +47,8 @@ func build() -> void:
 	var fine := PerfGuard.show_fine_props()
 	# 透视相机：视线右偏（look_x=3.4），把中央装置投影到画面左半区，
 	# 右半区留给 2D 交互面板——左右分栏，3D 装置与面板都完整可见。
-	camera = Factory.make_perspective_camera(self, "NodeCamera", 5.6, 8.6, 46.0, -0.4, 3.4)
+	# v0.106b：拉近压低相机 + 视线左收，让焚炉占据左半屏更大体量（"镜头会移动"诉求）。
+	camera = Factory.make_perspective_camera(self, "NodeCamera", 4.4, 6.6, 50.0, -0.3, 2.4)
 	Factory.make_tabletop(self)
 	# 相机右偏后，默认后墙右缘露出浅色视口背景；补一面更宽更高的深色背景墙兜底。
 	Factory.make_box(self, Vector3(0.0, 7.0, -7.4), Vector3(68.0, 24.0, 0.3), Color("0b0705"))
@@ -76,6 +77,9 @@ func set_node_type(type: String) -> void:
 			_device = Factory.make_steam_valve(self, at, 1.15)
 		"magic_circle":
 			_device = Factory.make_magic_circle(self, at, 1.35)
+		"merchant", "event":
+			# v0.106：商人/事件 = 黄昏焚烧铭刻（造卡仪式），摆焚炉而非书
+			_device = Factory.make_crematorium(self, at, 1.25)
 		_:
 			_device = Factory.make_book(self, at, 1.6)
 	if _device != null and _device.has_meta("plaque"):
@@ -187,6 +191,61 @@ func play_magic(transferred: bool) -> void:
 	if transferred:
 		_shatter_plaque()
 
+## v0.106 焚烧铭刻演出（黄昏的造卡仪式）。
+## deposited=false：供体牌落到炉前（投入）；deposited=true：火舌窜起→牌焦碎下沉→灰烬升腾→炉膛余辉。
+## 音效由 NodeScreen 侧四段驱动，这里只负责 3D 视觉（原作"实物声+实物动作"双通道）。
+func play_cremation(deposited: bool) -> void:
+	if _device == null or (_device_type != "merchant" and _device_type != "event"):
+		return
+	var flames: Array = _device.get_meta("flames") as Array if _device.has_meta("flames") else []
+	var ash: Array = _device.get_meta("ash") as Array if _device.has_meta("ash") else []
+	var glow: MeshInstance3D = _device.get_meta("glow") as MeshInstance3D if _device.has_meta("glow") else null
+	if not deposited:
+		# 投入：供体牌轻微前倾下沉一点点（等待焚烧）
+		if _plaque != null:
+			var tw := _mk_tween()
+			tw.tween_property(_plaque, "position:y", _plaque.position.y - 0.10, 0.22).set_trans(Tween.TRANS_QUAD)
+		return
+	# 引燃：炉膛辉光爆亮，火舌由内到外逐条窜起
+	if glow != null:
+		var tg := _mk_tween()
+		tg.tween_property(glow, "scale", Vector3(1.5, 1.0, 1.5), 0.10)
+		tg.tween_property(glow, "scale", Vector3.ONE, 0.55)
+	for i in range(flames.size()):
+		var f := flames[i] as Node3D   # v0.106b：火舌是双层锥容器（外暗红+内橙），非单个 MeshInstance
+		if f == null:
+			continue
+		var home := f.position
+		var tw := _mk_tween()
+		tw.tween_interval(float(i) * 0.04)
+		f.visible = true
+		f.scale = Vector3(0.3, 0.4, 0.3)
+		tw.tween_property(f, "scale", Vector3(1.0, 1.35, 1.0), 0.16).set_trans(Tween.TRANS_BACK)
+		tw.tween_property(f, "position", home + Vector3(0, 0.16, 0), 0.20)
+		tw.tween_property(f, "scale", Vector3(0.7, 0.5, 0.7), 0.40)
+		tw.tween_callback(func():
+			if is_instance_valid(f):
+				f.visible = false
+		)
+	# 供体牌焦碎下沉（永久失去的视觉）
+	_shatter_plaque()
+	# 灰烬升腾：粒子错峰上浮，模拟"灰里浮出新牌"
+	for i in range(ash.size()):
+		var p := ash[i] as MeshInstance3D
+		if p == null:
+			continue
+		var home: Vector3 = p.position
+		p.visible = true
+		p.scale = Vector3(0.4, 0.4, 0.4)
+		var twp := _mk_tween()
+		twp.tween_interval(0.22 + float(i) * 0.03)
+		twp.tween_property(p, "position", home + Vector3(0, 1.0 + float(i) * 0.05, 0), 0.60)
+		twp.parallel().tween_property(p, "scale", Vector3(1.3, 1.3, 1.3), 0.60)
+		twp.tween_callback(func():
+			if is_instance_valid(p):
+				p.visible = false
+		)
+
 func reset_plaque() -> void:
 	if _plaque == null:
 		return
@@ -203,6 +262,7 @@ func scene_report() -> Dictionary:
 		"has_3d_bolts": _device_type == "lightning" and _device != null and _device.has_meta("bolts"),
 		"has_3d_wheel": (_device_type == "steam_room" or _device_type == "campfire") and _device != null and _device.has_meta("wheel"),
 		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
+		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event") and _device != null and _device.has_meta("flames"),
 		"has_plaque": _plaque != null,
 	}
 

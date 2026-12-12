@@ -53,6 +53,9 @@ var items: ItemRuntime = ItemRuntime.new()   # v0.97 统一道具持有/次数�
 var _removed_this_run: Dictionary = {}
 var _death_count: int = 0
 var _hand_buff: int = 0
+## v0.104「献祭的重量」：本场每一次献祭的账本——{name, card_id, value, turn, bone}。
+## 逐条记录"永久失去了谁"，供骨坛痕迹物件化与结算文案使用；不是数字 HUD。
+var sacrifice_ledger: Array = []
 # v0.93 殉爆连锁重入守卫：同一造物在一次殉爆链里只炸一次，避免 A→B→A 无限递归。
 var _detonating: Dictionary = {}
 # v0.95 灾祸：本场被点燃而从手牌移除的 cardId（战后回归由牌组真源保证，此表仅作本场记录/演出）。
@@ -487,8 +490,18 @@ func sacrifice(creature: Creature) -> bool:
 	# v0.93 用户拍板：殉爆无差别触发——献祭也引爆（造物此刻仍在场上，位置可查）。
 	_run_hooks(creature, SigilDef.HOOK_DESTROYED, {"diedByCorrosion": false})
 	_death_fx_event(creature, "sacrifice")
+	# v0.104「献祭的重量」：永久失去一个具体造物——记账本，供视图层物件化/文案。
+	var entry: Dictionary = {
+		"name": creature.name, "card_id": creature.card_id,
+		"value": value, "bone": 1, "turn": turn,
+		"attack": creature.total_attack(), "health": creature.health,
+	}
+	sacrifice_ledger.append(entry)
 	remove_creature(creature)
-	_event("sacrifice", {"eid": creature.eid, "value": value, "bone": 1})
+	# payload 带出名字与"第几次"，让反馈从"+N血"升级为"永别了X（第N次献祭）"。
+	_event("sacrifice", {"eid": creature.eid, "value": value, "bone": 1,
+		"name": creature.name, "card_id": creature.card_id,
+		"count": sacrifice_ledger.size(), "ledger": sacrifice_ledger.duplicate(true)})
 	return true
 
 func hammer(eid: String) -> bool:
