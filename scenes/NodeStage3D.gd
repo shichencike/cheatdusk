@@ -14,6 +14,42 @@ var _plaque: Node3D = null          # 当前受试立牌
 var _plaque_home: Transform3D = Transform3D.IDENTITY
 var _built: bool = false
 var _active_tweens: Array[Tween] = []   # 统一管理，切装置/退出时先 kill，避免 target 被释放后回调
+# v0.114 镜头推近：记录相机基线位姿，选牌时推近装置、结算后回位。
+var _cam_home_pos: Vector3 = Vector3.ZERO
+var _cam_home_look: Vector3 = Vector3.ZERO
+var _cam_home_fov: float = 50.0
+var _cam_focus_w: float = 0.0          # 0=基线机位 1=推近装置
+var _cam_focus_target: float = 0.0
+
+func _process(delta: float) -> void:
+	if camera == null:
+		return
+	if absf(_cam_focus_w - _cam_focus_target) > 0.0005:
+		_cam_focus_w = lerpf(_cam_focus_w, _cam_focus_target, clampf(delta * 6.0, 0.0, 1.0))
+		_apply_camera()
+
+func _apply_camera() -> void:
+	if camera == null:
+		return
+	var w := clampf(_cam_focus_w, 0.0, 1.0)
+	# 推近：机位下降/前移，视线收向中央装置（x 2.4→0.35, z -0.3→-0.2），视场略收窄。
+	var pos := _cam_home_pos.lerp(Vector3(0.0, 3.5, 5.0), w)
+	var look := _cam_home_look.lerp(Vector3(0.35, 0.9, -0.2), w)
+	camera.position = pos
+	camera.look_at_from_position(pos, look, Vector3.UP)
+	camera.fov = lerpf(_cam_home_fov, 44.0, w)
+
+## v0.114：选牌后镜头推近中央蒸汽阀/装置，强化"实体场景"沉浸。
+func focus_device() -> void:
+	_cam_focus_target = 1.0
+	set_process(true)
+
+## v0.114：结算完成/关闭节点回基线机位。
+func reset_camera() -> void:
+	_cam_focus_target = 0.0
+	_cam_focus_w = 0.0
+	set_process(true)
+	_apply_camera()
 
 ## 建一个受管理的 tween：播完自动从列表移除。
 func _mk_tween() -> Tween:
@@ -49,6 +85,10 @@ func build() -> void:
 	# 右半区留给 2D 交互面板——左右分栏，3D 装置与面板都完整可见。
 	# v0.106b：拉近压低相机 + 视线左收，让焚炉占据左半屏更大体量（"镜头会移动"诉求）。
 	camera = Factory.make_perspective_camera(self, "NodeCamera", 4.4, 6.6, 50.0, -0.3, 2.4)
+	# v0.114：记录基线（相机 look_at 目标由工厂参数还原），供 focus_device/reset_camera 用。
+	_cam_home_pos = camera.position
+	_cam_home_look = Vector3(2.4, 0.0, -0.3)
+	_cam_home_fov = camera.fov
 	Factory.make_tabletop(self)
 	# 相机右偏后，默认后墙右缘露出浅色视口背景；补一面更宽更高的深色背景墙兜底。
 	Factory.make_box(self, Vector3(0.0, 7.0, -7.4), Vector3(68.0, 24.0, 0.3), Color("0b0705"))
@@ -89,6 +129,7 @@ func set_node_type(type: String) -> void:
 		_plaque = _device.get_meta("plaque") as Node3D
 		if _plaque != null:
 			_plaque_home = _plaque.transform
+	reset_camera()   # v0.114：切装置回基线机位，避免上一个节点的推近残留
 
 ## 引雷演出：闪电逐段炸亮 + 放电球爆闪；destroyed 则立牌焦碎下沉。
 func play_strike(destroyed: bool) -> void:

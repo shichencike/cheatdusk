@@ -84,6 +84,10 @@ func _build_all() -> void:
 	# v0.108 冥刻死亡牌光火仪式：光起轻扬 + 闭眼后"一声火焰"（唯一爆点）
 	_cache["ritual_light"] = _ascend(1.2)                    # 光笼罩：缓慢上扬
 	_cache["death_flame"] = _death_flame()                   # 一声火焰：短促低沉的爆燃
+	# v0.114 蒸汽水房实体场景：放卡嘶鸣 + 强化清鸣 + 炸卡爆裂（呼应原作 Campfire 四段音效结构）
+	_cache["steam_hiss"] = _steam_hiss()                     # 放卡上炉：蒸汽嘶鸣渐起
+	_cache["steam_boost"] = _steam_boost()                   # 强化成功：蒸汽+清亮"叮"
+	_cache["steam_burst"] = _steam_burst()                   # 炸毁：爆裂+泄气
 
 # ---------------- 合成原语 ----------------
 ## 对 [0,dur) 每个采样求值 fn(t)，生成单声道 PCM16 流。
@@ -202,4 +206,37 @@ func _death_flame() -> AudioStreamWAV:
 		# 尾焰：0.15s 后一点低嘶
 		if t > 0.15:
 			out += (randf() * 2.0 - 1.0) * 0.08 * exp(-(t - 0.15) * 3.5)
+		return out)
+
+## v0.114 蒸汽水房 · 放卡上炉的高压蒸汽嘶鸣：白噪声带通感（用两路噪声差模拟）+ 渐起渐落。
+func _steam_hiss() -> AudioStreamWAV:
+	return _render(0.55, func(t: float) -> float:
+		var env: float = clampf(t / 0.12, 0.0, 1.0) * clampf((0.55 - t) / 0.2, 0.0, 1.0)
+		var hiss: float = (randf() * 2.0 - 1.0) * 0.28
+		var air: float = sin(TAU * 2400.0 * t) * 0.06 + sin(TAU * 3300.0 * t) * 0.04
+		return (hiss + air) * env)
+
+## v0.114 蒸汽水房 · 强化成功：一股短蒸汽 + 上方清亮"叮"（数值落定）。
+func _steam_boost() -> AudioStreamWAV:
+	return _render(0.6, func(t: float) -> float:
+		var out: float = 0.0
+		# 0-.22s 短蒸汽
+		if t < 0.22:
+			out += (randf() * 2.0 - 1.0) * 0.18 * clampf((0.22 - t) / 0.22, 0.0, 1.0)
+		# .12s 起清鸣（+1/+2 落定）
+		var tt: float = maxf(t - 0.12, 0.0)
+		out += sin(TAU * 1046.5 * tt) * 0.3 * exp(-tt * 8.0)   # C6
+		out += sin(TAU * 1568.0 * tt) * 0.16 * exp(-tt * 10.0)  # G6
+		return out)
+
+## v0.114 蒸汽水房 · 炸毁：低压爆裂 + 长泄气 + 低频轰。
+func _steam_burst() -> AudioStreamWAV:
+	return _render(0.9, func(t: float) -> float:
+		var out: float = 0.0
+		# 爆点
+		out += sin(TAU * 78.0 * t) * 0.5 * exp(-t * 6.0)
+		out += (randf() * 2.0 - 1.0) * 0.55 * exp(-t * 8.0)
+		# 泄气：0.1s 起的长嘶
+		if t > 0.1:
+			out += (randf() * 2.0 - 1.0) * 0.16 * exp(-(t - 0.1) * 2.2)
 		return out)

@@ -46,7 +46,13 @@ func card_display_name(card: CardInstance) -> String:
 		return "骷髅造物" + ("（王牌）" if tid.contains("rare") else "")
 	if tid.contains("bee"):
 		return "蜜蜂造物" + ("（王牌）" if tid.contains("rare") else "")
-	return tid if tid != "" else "无名牌"
+	# 兜底：查真实卡模板中文名（wolf/raven/... 等），避免结果文字漏出英文 id。
+	if tid != "":
+		var tpl := CardCatalog.by_id(tid)
+		if not tpl.is_empty():
+			return String(tpl.get("name", tid))
+		return tid
+	return "无名牌"
 
 ## 从牌组(pool="deck")或背包(pool="collection")取第 index 张。
 func _get_card(pool: String, index: int) -> CardInstance:

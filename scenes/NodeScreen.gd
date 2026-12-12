@@ -6,6 +6,8 @@ extends Control
 
 signal node_finished()   # 结算完成、玩家关闭 → 通知地图刷新
 
+const SteamCard := preload("res://scenes/SteamCard.gd")
+
 var _node_type: String = ""
 var _node_label: String = ""
 var _events: NodeEvents = null
@@ -21,6 +23,12 @@ var _grave_pool: Array[Dictionary] = []   # v0.109 墓园三选一当前候选
 var _stage3d: Node3D = null
 var _use_3d: bool = true
 
+# v0.114 蒸汽水房实体场景：底部卡牌带 + 顶部浮字，替代右侧表单面板。
+var _steam_rail: HBoxContainer = null      # 底部横向实体卡牌带
+var _steam_overlay: Control = null         # 顶部标题/结果浮层
+var _entity_mode: bool = false             # 当前是否实体场景模式（仅 steam 节点）
+var _steam_busy: bool = false              # 播放演出中，防重复点击
+
 func setup(node_type: String, node_label: String) -> void:
 	# 只存参数；节点入树前不能 get_node 绝对路径，也不宜构造依赖场景树的逻辑。
 	_node_type = node_type
@@ -34,7 +42,8 @@ func _ready() -> void:
 	_events = NodeEvents.new(_editor, GameState.sigil_registry, Callable(), logger)
 	_fx = get_node_or_null("/root/FXDirector")
 	if _use_3d:
-		call_deferred("_ensure_stage3d")
+		# v0.114：同步建 3D 舞台——_build_steam 需据此判定实体模式（deferred 会导致首帧落到表单回退）。
+		_ensure_stage3d()
 	_build_shell()
 	match _node_type:
 		"steam_room", "campfire":
@@ -120,6 +129,29 @@ func _build_shell() -> void:
 	_panel.add_theme_constant_override("separation", 14)
 	_panel.custom_minimum_size = Vector2(520, 0)
 	box.add_child(_panel)
+	# v0.114 实体场景浮层：顶部标题/结果 + 底部实体卡牌带（默认隐藏，仅 steam 节点启用）
+	var rail_wrap := MarginContainer.new()
+	rail_wrap.name = "SteamRailWrap"
+	rail_wrap.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	rail_wrap.offset_top = -228
+	rail_wrap.add_theme_constant_override("margin_left", 24)
+	rail_wrap.add_theme_constant_override("margin_right", 24)
+	rail_wrap.add_theme_constant_override("margin_bottom", 34)
+	rail_wrap.mouse_filter = Control.MOUSE_FILTER_PASS
+	_steam_rail = HBoxContainer.new()
+	_steam_rail.name = "SteamRail"
+	_steam_rail.add_theme_constant_override("separation", 10)
+	_steam_rail.alignment = BoxContainer.ALIGNMENT_CENTER
+	rail_wrap.add_child(_steam_rail)
+	add_child(rail_wrap)
+	rail_wrap.hide()
+	_steam_overlay = Control.new()
+	_steam_overlay.name = "SteamOverlay"
+	_steam_overlay.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_steam_overlay.offset_bottom = 150
+	_steam_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_steam_overlay)
+	_steam_overlay.hide()
 
 func _head(title: String, subtitle: String) -> void:
 	_panel.add_child(UIFactory.title(title, 27))
@@ -180,6 +212,15 @@ func _clear_panel() -> void:
 
 # ---------- 蒸汽水房 ----------
 func _build_steam() -> void:
+	# v0.114 实体场景模式：3D 装置居中放大，底部真卡面卡牌带，替代右侧表单。
+	# 无 3D（headless/弱机）时回退原表单，保证可测与兼容。
+	_entity_mode = _use_3d and _stage3d != null
+	if _entity_mode:
+		_build_steam_entity()
+	else:
+		_build_steam_form()
+
+func _build_steam_form() -> void:
 	_head("蒸汽水房", "选一张造物浸泡强化：随机 +1 攻 或 +2 血；首次安全，之后有炸毁风险。")
 	var pick_lbl := UIFactory.body_text("点击选中一张造物浸泡（强化方向随机，不可自选）：")
 	_panel.add_child(pick_lbl)
@@ -190,12 +231,154 @@ func _build_steam() -> void:
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
 
+## v0.114：实体场景——隐藏右侧面板，底部一条可翻看的实体卡带，顶部浮字标题。
+func _build_steam_entity() -> void:
+	_entity_mode = true
+	_steam_busy = false
+	if _box != null:
+		_box.hide()
+	if _shade != null:
+		_shade.color = Color(0.04, 0.03, 0.02, 0.12)   # 不再糊住 3D 装置
+	# 镜头推近中央蒸汽阀
+	if _stage3d.has_method("focus_device"):
+		_stage3d.call("focus_device")
+	# 顶部浮层：标题 + 提示 + 放弃按钮
+	for c in _steam_overlay.get_children():
+		c.queue_free()
+	var title := UIFactory.title("蒸 汽 水 房")
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_left = 40
+	title.offset_right = -200
+	title.offset_top = 14
+	_steam_overlay.add_child(title)
+	var hint := UIFactory.body_text("从下方台面取一张造物，放上铜炉浸泡 —— 蒸汽将随机赐予 +1 攻 或 +2 血。")
+	hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint.offset_left = 40
+	hint.offset_right = -200
+	hint.offset_top = 60
+	if hint is Label:
+		(hint as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_overlay.add_child(hint)
+	var leave := UIFactory.button("放弃离开")
+	leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	leave.offset_left = -170
+	leave.offset_top = 16
+	leave.pressed.connect(_close)
+	_steam_overlay.add_child(leave)
+	_steam_overlay.show()
+	# 底部实体卡带：只列牌组/背包中非首领牌
+	for c in _steam_rail.get_children():
+		c.queue_free()
+	var made := 0
+	for pool in ["deck", "collection"]:
+		var arr: Array = (_editor.deck.cards if pool == "deck" else _editor.collection.cards)
+		for i in range(arr.size()):
+			var card: CardInstance = arr[i]
+			if not String(card.boss).is_empty():
+				continue   # 归墟等首领牌不可浸泡
+			var sc: Control = SteamCard.new()
+			sc.setup(pool, i, card)
+			sc.custom_minimum_size = Vector2(132, 184)
+			sc.size = Vector2(132, 184)
+			sc.picked.connect(_on_steam_entity_pick)
+			_steam_rail.add_child(sc)
+			made += 1
+	if made == 0:
+		var empty := UIFactory.body_text("（无可用造物）")
+		_steam_rail.add_child(empty)
+	_steam_rail.get_parent().show()
+
 var _steam_pool: String = ""
 var _steam_index: int = -1
 
+## v0.114：点实体卡——先把卡飞向中央铜炉、镜头推近、蒸汽嘶鸣，再结算。
+func _on_steam_entity_pick(pool: String, index: int, card_node: Control) -> void:
+	if _steam_busy:
+		return
+	_steam_busy = true
+	# headless 自检：跳过纯视觉飞行 tween，直接结算（演出不影响逻辑，且 tween 在无渲染下不稳）。
+	if DisplayServer.get_name() == "headless":
+		_do_steam_entity(pool, index, card_node)
+		return
+	_sfx("steam_hiss")
+	# 目标：画面左中（3D 铜炉投影位置）。position 是相对父容器(rail)的局部坐标，
+	# 先用 canvas 变换把卡的当前局部位置换算到屏幕，求出到目标的屏幕位移，再换回局部目标。
+	# 目标对准铜炉前方桌面的受试立牌（3D TestPlaque），让"卡放上牌座"意象成立。
+	var target_screen := Vector2(size.x * 0.44, size.y * 0.62)
+	var xform := card_node.get_global_transform_with_canvas()
+	var card_center_screen: Vector2 = xform.origin + (card_node.size * 0.5) * xform.get_scale()
+	var delta := target_screen - card_center_screen
+	var target_local_center: Vector2 = card_node.position + delta / xform.get_scale()
+	var tw: Tween = card_node.call("fly_to", target_local_center)
+	# 让其余卡淡出，聚焦被选中的卡
+	for c in _steam_rail.get_children():
+		if c != card_node and c is Control:
+			var other := c as Control
+			var otw := create_tween()
+			otw.tween_property(other, "modulate:a", 0.25, 0.3)
+	await tw.finished
+	if not is_instance_valid(self):
+		return
+	_do_steam_entity(pool, index, card_node)
+
+## 表单模式回调（无 3D 回退）
 func _on_steam_pick(pool: String, index: int) -> void:
-	# v0.112：不再让玩家二选一，选牌即随机强化（方向由 NodeEvents.steam_soak 掷骰）
 	_do_steam(pool, index)
+
+## v0.114：实体结算——炉门爆亮/蒸汽喷发 + 音效 + 顶部结果浮字，卡面数字跳动。
+func _do_steam_entity(pool: String, index: int, card_node: Control) -> void:
+	var risk_bonus := float(GameState.effect("node_risk_bonus", 0.0))
+	var r: Dictionary = _events.steam_soak(pool, index, "random", GameState.difficulty, risk_bonus)
+	var boom: bool = bool(r["boom"])
+	_sfx("steam_burst" if boom else "steam_boost")
+	_play_3d("play_steam", boom)
+	if _fx != null:
+		_fx.call("pulse", self, "flameBurst" if boom else "haloPulse")
+	# 卡面数字跳动：强化则短暂放大发亮；炸毁则碎裂下沉
+	if is_instance_valid(card_node):
+		var ctw := create_tween()
+		if boom:
+			ctw.tween_property(card_node, "scale", Vector2(0.2, 0.2), 0.45).set_trans(Tween.TRANS_QUAD)
+			ctw.parallel().tween_property(card_node, "rotation", 0.5, 0.45)
+			ctw.parallel().tween_property(card_node, "modulate:a", 0.0, 0.45)
+		else:
+			ctw.tween_property(card_node, "scale", Vector2(1.3, 1.3), 0.14)
+			ctw.tween_property(card_node, "scale", Vector2(1.12, 1.12), 0.18)
+	# 顶部结果浮字
+	for c in _steam_overlay.get_children():
+		if c is Label and (c as Label).name == "SteamResult":
+			c.queue_free()
+	var result := UIFactory.body_text("")
+	result.name = "SteamResult"
+	result.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	result.offset_left = 40
+	result.offset_right = -40
+	result.offset_top = 104
+	result.add_theme_font_size_override("font_size", 22)
+	if result is Label:
+		(result as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if boom:
+		result.text = "蒸汽过载！%s 在爆炸中被炸毁，永远离开牌组。" % String(r["card_name"])
+		result.add_theme_color_override("font_color", Color("d0603a"))
+	else:
+		var delta := "+1 攻击" if String(r.get("choice", "attack")) == "attack" else "+2 生命"
+		result.text = "%s 浸泡完成 · 蒸汽赐予 %s（现 攻%d 血%d）" % [
+			String(r["card_name"]), delta, int(r["attack"]), int(r["health"])]
+		result.add_theme_color_override("font_color", Color("d8c27a"))
+	_steam_overlay.add_child(result)
+	# 结算后淡出底部卡带：把注意力全留给炉前那张卡 + 结果文字，避免空洞露出桌面。
+	if _steam_rail != null and _steam_rail.get_parent() != null:
+		var rail_tw := create_tween()
+		rail_tw.tween_interval(0.35)
+		rail_tw.tween_property(_steam_rail.get_parent(), "modulate:a", 0.0, 0.4)
+	# 结算后给一个"返回地图"按钮（放顶部右侧，替换放弃按钮位置）
+	var done := UIFactory.button("返回地图")
+	done.name = "DoneButton"
+	done.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	done.offset_left = -170
+	done.offset_top = 16
+	done.pressed.connect(_close)
+	_steam_overlay.add_child(done)
 
 func _do_steam(pool: String, index: int) -> void:
 	var risk_bonus := float(GameState.effect("node_risk_bonus", 0.0))
