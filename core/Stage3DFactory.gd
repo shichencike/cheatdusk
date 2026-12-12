@@ -66,6 +66,22 @@ static func make_sphere(parent: Node3D, pos: Vector3, radius: float, c: Color, e
 	parent.add_child(mi)
 	return mi
 
+## 低模圆锥（v0.102 变化之神金喙 / 骨坛骨刺）。尖端朝 +Y，可自行 rotation 摆向。
+static func make_cone(parent: Node3D, pos: Vector3, radius: float, height: float, c: Color,
+		emission: Color = Color(0, 0, 0, 0), segments: int = 6) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	# Godot 4 无 ConeMesh：用 CylinderMesh(top_radius=0) 近似圆锥。
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = radius
+	cm.height = height
+	cm.radial_segments = segments
+	mi.mesh = cm
+	mi.material_override = make_material(c, 0.6, emission)
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
 ## v0.84：带程序化纹理的材质（木纹/纸张）。纹理由 TextureForge 生成并缓存，重复平铺。
 static func make_textured_material(tex: Texture2D, tint: Color, rough: float = 0.92,
 		uv_scale: Vector2 = Vector2(1, 1)) -> StandardMaterial3D:
@@ -287,23 +303,172 @@ static func make_perspective_camera(parent: Node3D, cam_name: String = "StageCam
 	parent.add_child(camera)
 	return camera
 
-## 桌对面「发话者」的抽象存在：黑暗中一对发光眼睛 + 隐约头部轮廓。
-## 原作莱西是一双盯着玩家的眼睛；我们不造原作角色名，用「对坐者」抽象表达。
+## v0.102 桌对面「变化之神」——渡鸦双首雕像（黄昏麾下诸神之一，诸神黄昏末日决战里的万变者）。
+## 意象源自用户「真实虚妄变化之神」：左首＝真实（写实黑头+高光金眼+金喙），
+## 右首＝虚妄（半透明紫头+空洞眼+飘散残影），中间金色流转虚线＝变化。
+## 考据对应奸奇 Tzeentch（渡鸦之神/万变之主）意象，但系 GW 注册 IP——只取意象做原创低模，
+## 不抄现成形象、不叫奸奇。保留"注视感"：真实首金眼是发光焦点，虚妄首空洞眼反向凝视。
+## 函数名沿用 make_eye_pair 以兼容既有调用/自检；返回值挂 meta 供上层触发流转动画。
 static func make_eye_pair(parent: Node3D, at: Vector3 = Vector3(0.0, 1.5, -4.7)) -> Node3D:
 	var root := Node3D.new()
-	root.name = "OpponentEyes"
+	root.name = "ChangeDeity"
 	root.position = at
 	parent.add_child(root)
-	var eye_glow := Color("d8b25a")
-	make_sphere(root, Vector3(-0.42, 0.0, 0.0), 0.13, eye_glow, eye_glow)
-	make_sphere(root, Vector3(0.42, 0.0, 0.0), 0.13, eye_glow, eye_glow)
-	make_sphere(root, Vector3(-0.42, 0.0, 0.02), 0.055, Color("fff2cf"), Color("fff2cf"))
-	make_sphere(root, Vector3(0.42, 0.0, 0.02), 0.055, Color("fff2cf"), Color("fff2cf"))
-	# v0.81：极简轮廓——原作莱西几乎只剩一双眼睛悬在黑暗里。头影压到最小、几乎与背景同色，
-	# 去掉"大黑球/气球"的卡通感；肩影只留极淡一层暗示有人对坐。
-	make_sphere(root, Vector3(0.0, -0.30, -0.25), 0.30, Color("0e0906"))
-	make_box(root, Vector3(0.0, -0.95, -0.25), Vector3(1.5, 0.6, 0.3), Color("0d0805"))
+	# v0.102.1：整体放大到能在画面上部辨识双首（原尺寸太小糊成一个紫点）。
+	# 用容器统一缩放，内部坐标仍按基准写，便于维护。
+	var rig := Node3D.new()
+	rig.name = "DeityRig"
+	rig.scale = Vector3(2.4, 2.4, 2.4)
+	root.add_child(rig)
+	root.set_meta("rig", rig)
+
+	var gold_eye := Color("ffcf4a")
+	var dark_head := Color("100c09")
+	# ---- 左首·真实：写实黑头 + 高光金眼 + 金喙 ----
+	var true_head := Node3D.new()
+	true_head.name = "TrueHead"
+	true_head.position = Vector3(-0.52, 0.0, 0.0)
+	rig.add_child(true_head)
+	make_sphere(true_head, Vector3(0, 0, 0), 0.34, dark_head)
+	# 眉骨/头冠：两道斜棱增加"渡鸦"轮廓辨识（低模）
+	var brow := make_box(true_head, Vector3(-0.10, 0.24, 0.16), Vector3(0.24, 0.06, 0.28), Color("1a130d"))
+	brow.rotation.z = deg_to_rad(20)
+	var brow2 := make_box(true_head, Vector3(0.10, 0.24, 0.16), Vector3(0.24, 0.06, 0.28), Color("1a130d"))
+	brow2.rotation.z = deg_to_rad(-20)
+	# 金眼（强发光，注视感核心）
+	make_sphere(true_head, Vector3(-0.13, 0.06, 0.31), 0.10, gold_eye, gold_eye)
+	make_sphere(true_head, Vector3(0.13, 0.06, 0.31), 0.10, gold_eye, gold_eye)
+	make_sphere(true_head, Vector3(-0.13, 0.06, 0.37), 0.045, Color("fff6d8"), Color("fff6d8"))
+	make_sphere(true_head, Vector3(0.13, 0.06, 0.37), 0.045, Color("fff6d8"), Color("fff6d8"))
+	# 金喙：圆锥前伸下弯（渡鸦嘴），比头更亮
+	var beak := make_cone(true_head, Vector3(0, -0.10, 0.40), 0.13, 0.42, Color("e0ad3e"), Color("4a3208"))
+	beak.rotation.x = deg_to_rad(105)
+
+	# ---- 右首·虚妄：半透明紫头 + 空洞眼 + 飘散残影 ----
+	var false_head := Node3D.new()
+	false_head.name = "FalseHead"
+	false_head.position = Vector3(0.52, 0.0, 0.0)
+	rig.add_child(false_head)
+	var purple := Color("8a4fb0")
+	var purple_mat := make_material(purple, 0.4, Color("3d1558"))
+	purple_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	purple_mat.albedo_color.a = 0.62
+	var ghost := MeshInstance3D.new()
+	var gs := SphereMesh.new()
+	gs.radius = 0.34; gs.height = 0.68; gs.radial_segments = 8; gs.rings = 6
+	ghost.mesh = gs
+	ghost.material_override = purple_mat
+	ghost.name = "GhostHead"
+	false_head.add_child(ghost)
+	# 空洞眼（暗紫凹点，边缘微亮勾勒"空"）
+	make_sphere(false_head, Vector3(-0.13, 0.06, 0.30), 0.09, Color("120819"))
+	make_sphere(false_head, Vector3(0.13, 0.06, 0.30), 0.09, Color("120819"))
+	make_sphere(false_head, Vector3(-0.13, 0.06, 0.34), 0.03, Color("9a63c4"), Color("5a2a80"))
+	make_sphere(false_head, Vector3(0.13, 0.06, 0.34), 0.03, Color("9a63c4"), Color("5a2a80"))
+	# 飘散残影：几片半透明紫碎块绕头浮散
+	for i in range(5):
+		var ang: float = float(i) * 1.3
+		var shard := make_box(false_head,
+			Vector3(cos(ang) * 0.55, -0.15 + sin(ang) * 0.45, sin(ang) * 0.3),
+			Vector3(0.12, 0.18, 0.03), purple)
+		shard.name = "Shard"
+		var sm := shard.material_override as StandardMaterial3D
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.albedo_color.a = 0.45
+
+	# ---- 中间金色流转虚线＝变化（分段小珠，上层可脉动） ----
+	var flow := Node3D.new()
+	flow.name = "ChangeFlow"
+	rig.add_child(flow)
+	for i in range(5):
+		var t: float = float(i) / 4.0
+		var bead := make_sphere(flow, Vector3(lerpf(-0.44, 0.44, t), 0.0, 0.14), 0.055, Color("e8c04a"), Color("e8c04a"))
+		bead.name = "FlowBead"
+	# 颈/肩暗影：暗示有实体对坐，不抢双首
+	make_sphere(rig, Vector3(0.0, -0.62, -0.30), 0.40, Color("0b0806"))
+	make_box(rig, Vector3(0.0, -1.15, -0.30), Vector3(2.2, 0.55, 0.3), Color("090604"))
+	# 暴露节点引用给上层动画
+	root.set_meta("true_head", true_head)
+	root.set_meta("false_head", false_head)
+	root.set_meta("flow", flow)
 	return root
+
+## v0.102：变化之神"注视/说话"动画——金色流转珠依次点亮 + 虚妄首残影轻旋。
+## intensity 0..1：0＝常态缓流，1＝说话/献祭时加速发亮。由 BattleStage3D 每帧驱动。
+static func pulse_change_deity(root: Node3D, time_sec: float, intensity: float) -> void:
+	if root == null or not root.has_meta("flow"):
+		return
+	var flow: Node3D = root.get_meta("flow") as Node3D
+	if flow != null:
+		var speed: float = 2.0 + intensity * 6.0
+		for i in range(flow.get_child_count()):
+			var bead := flow.get_child(i) as MeshInstance3D
+			if bead == null:
+				continue
+			var phase: float = time_sec * speed - float(i) * 0.7
+			var lit: float = 0.5 + 0.5 * sin(phase)
+			var m := bead.material_override as StandardMaterial3D
+			if m != null:
+				m.emission_energy_multiplier = 0.8 + lit * (1.5 + intensity * 2.5)
+	var fh: Node3D = root.get_meta("false_head") as Node3D
+	if fh != null:
+		fh.rotation.z = sin(time_sec * (0.6 + intensity * 1.5)) * 0.06
+
+## v0.102 献祭骨坛（原作 f_0388s 实证：桌沿一块八角石坛 + 周围一圈骨头托盘 + 中央"选我"）。
+## 这是献祭的专属物理空间——选中祭品时镜头低头推到这里，卡放上坛面、血溅其上。
+## 摆在桌面右前空区，不遮棋盘/手牌。返回 root，挂 meta 供献祭演出定位/点火。
+static func make_bone_altar(parent: Node3D, at: Vector3 = Vector3(5.7, 0.0, 4.2), s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "BoneAltar"
+	root.position = at
+	parent.add_child(root)
+	var stone := Color("4a4438")
+	var stone_dark := Color("2c2820")
+	# 八角石坛：用 8 边圆柱近似（CylinderMesh radial_segments=8）
+	make_cylinder(root, Vector3(0, 0.08 * s, 0), 1.0 * s, 0.16 * s, stone_dark, Color(0, 0, 0, 0), 8)
+	make_cylinder(root, Vector3(0, 0.22 * s, 0), 0.86 * s, 0.14 * s, stone, Color(0, 0, 0, 0), 8)
+	# 坛面中央浅凹（暗色圆盘示意"放卡处"）
+	make_cylinder(root, Vector3(0, 0.30 * s, 0), 0.52 * s, 0.03 * s, stone_dark, Color(0, 0, 0, 0), 8)
+	# v0.102.1：坛面常驻暖光印记（否则中央黑洞不可辨）——一圈发光符文环 + 中心暖斑
+	make_cylinder(root, Vector3(0, 0.32 * s, 0), 0.46 * s, 0.012 * s, Color("5a4326"), Color("3a2408"), 8)
+	for i in range(8):
+		var a: float = float(i) * TAU / 8.0
+		make_sphere(root, Vector3(cos(a) * 0.42 * s, 0.34 * s, sin(a) * 0.42 * s), 0.035 * s, Color("c8973c"), Color("8a5a18"))
+	# 常驻"待献祭"羊皮小卡影：让坛面有一个明确焦点（原作 f_0388s 的"选我"卡）
+	var card := make_box(root, Vector3(0, 0.355 * s, 0), Vector3(0.5 * s, 0.02, 0.68 * s), Color("b8a877"))
+	card.rotation.y = deg_to_rad(-8)
+	make_box(card, Vector3(0, 0.02, 0), Vector3(0.34 * s, 0.01, 0.14 * s), Color("5a1a12"), Color("3a0a06"))
+	# 一圈骨头托盘：8 根锥形骨头放射状摆在坛沿外侧
+	for i in range(8):
+		var ang: float = float(i) * TAU / 8.0
+		var bx: float = cos(ang) * 1.15 * s
+		var bz: float = sin(ang) * 1.15 * s
+		var bone := make_cylinder(root, Vector3(bx, 0.10 * s, bz), 0.055 * s, 0.42 * s, Color("d8cfae"), Color(0, 0, 0, 0), 6)
+		bone.rotation.z = deg_to_rad(90)
+		bone.rotation.y = -ang
+		# 骨两端小结
+		make_sphere(root, Vector3(bx - cos(ang) * 0.16 * s, 0.10 * s, bz - sin(ang) * 0.16 * s), 0.075 * s, Color("e2d9b8"))
+	# 坛面"选我"卡位锚点（上层放献祭意象用）
+	root.set_meta("slab_center", Vector3(0, 0.34 * s, 0))
+	root.set_meta("s", s)
+	return root
+
+## v0.102：献祭点火/血溅视觉——在骨坛中央闪现一张"待献祭"卡影 + 血色高亮脉冲。
+## 用一组临时 Mesh 节点，短生命周期（上层 0.5s 后 queue_free 整组）。
+static func altar_sacrifice_flash(altar: Node3D) -> Node3D:
+	var fx := Node3D.new()
+	fx.name = "AltarSacrificeFX"
+	if altar != null:
+		altar.add_child(fx)
+		var s: float = float(altar.get_meta("s", 1.0))
+		# 卡影（羊皮底 + 暗红血迹）
+		make_box(fx, Vector3(0, 0.40 * s, 0), Vector3(0.62 * s, 0.04, 0.86 * s), Color("c9b98a"))
+		make_box(fx, Vector3(0, 0.43 * s, 0), Vector3(0.40 * s, 0.02, 0.30 * s), Color("7a1210"), Color("5a0806"))
+		# 血溅点
+		for i in range(5):
+			var a: float = float(i) * 1.3
+			make_sphere(fx, Vector3(cos(a) * 0.3 * s, 0.45 * s, sin(a) * 0.4 * s), 0.05 * s, Color("8a1814"), Color("6a0c08"))
+	return fx
 
 ## 天平砝码落盘：清掉旧砝码，按净差在左(敌)/右(我)盘各放 |value| 颗「牙齿砝码」。
 ## 原作用牙齿当砝码，这里用锥形/小球近似，数量随天平净差变化，肉眼可见。

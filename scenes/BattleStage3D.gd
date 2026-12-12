@@ -16,7 +16,45 @@ var _eyes3d: Node3D = null
 var _life_candles: Node3D = null
 var _board_cards: Node3D = null
 var _book3d: Node3D = null
+var _altar3d: Node3D = null       # v0.102 献祭骨坛（低头献祭机位的焦点）
 var _built: bool = false
+
+# ==================== v0.97 镜头状态机（原作「会动的镜头」） ====================
+# 分三层叠加，互不干扰：
+#   用户层 _u_pan_x / _u_push —— W/S/滚轮/A-D/触屏手动调，持续保持；
+#   聚焦层 _fx_focus / _fx_focus_w / _fx_push —— 方向键跳区域、Enter 看详情、右键看卡，持续到 reset；
+#   脉冲层 _pulse_push / _cam_shake —— 献祭刀割、落位下沉，短暂衰减。
+# 最终位姿 = 基准 + 三层叠加。2D 高亮/命中全走实时 cam.unproject_position()，自动跟随。
+const CAM_BASE_POS := Vector3(0.0, 5.5, 8.5)
+const CAM_BASE_LOOK := Vector3(0.0, 0.0, -1.0)
+const CAM_BASE_FOV := 50.0
+const PAN_X_LIMIT := 1.9        # 左右平移上限（约一个桌面物件宽，保守防出屏）
+const PUSH_MIN := -0.5          # 后仰看全景
+const PUSH_MAX := 1.35          # 推近上限（约 1.12x，配合 FOV 5°）
+var _u_pan_x: float = 0.0
+var _u_push: float = 0.0
+var _fx_focus: Vector3 = Vector3.ZERO       # 当前聚焦焦点（逐帧逼近目标）
+var _fx_focus_w: float = 0.0
+var _fx_push: float = 0.0
+var _target_focus: Vector3 = Vector3.ZERO   # 聚焦目标（接口只设目标，_process 统一逼近）
+var _target_focus_w: float = 0.0
+var _target_fx_push: float = 0.0
+var _pulse_push: float = 0.0
+var _cam_shake: float = 0.0
+var _cam_enabled: bool = true   # 一键关镜头（默认开）
+var _cam_moving: bool = false
+# v0.102 变化之神：注视/说话强度（0 常态、1 说话/献祭），缓慢回落；驱动金色流转动画。
+var _deity_intensity: float = 0.0
+# v0.102 预设机位层（原作 snap-between-views 的"低头看骨坛/凑近看天平"）：
+# _ps_w 0..1，>0 时把相机位姿向 _ps_pos/_ps_look 插值；目标值由接口设，_process 统一逼近。
+# 与三层叠加共存但优先：预设机位激活时视为"切换到另一机位"，回位时 _ps_w→0 平滑交还给基准。
+var _ps_w: float = 0.0
+var _target_ps_w: float = 0.0
+var _ps_pos: Vector3 = Vector3.ZERO
+var _ps_look: Vector3 = Vector3.ZERO
+var _target_ps_pos: Vector3 = Vector3.ZERO
+var _target_ps_look: Vector3 = Vector3.ZERO
+var _altar_focus_count: int = 0   # 连续献祭计数：同一批献祭只低头一次（明显但不频繁）
 
 func _ready() -> void:
 	build()
@@ -25,6 +63,7 @@ func build() -> void:
 	if _built:
 		return
 	_built = true
+	set_process(true)   # 镜头状态机需要逐帧驱动 tween/脉冲衰减（.new() 时不自动启用）
 	PerfGuard.apply_fps_cap()
 	var fine := PerfGuard.show_fine_props()
 	# v0.83：真透视相机——按原作第1章低坐姿视角重校（俯角41°→30°）。
@@ -33,9 +72,9 @@ func build() -> void:
 	# 新值5.5/8.5/f50俯角30°：棋盘近行抬到y530让出手牌、远行落到y305纵深更舒展。
 	camera = Factory.make_perspective_camera(self, "StageCamera", 5.5, 8.5, 50.0, -1.0)
 	Factory.make_tabletop(self)
-	# 桌对面：对坐者的一对眼睛。v0.83 补偿新相机：抬到y2.6/后移到z-6.2，
-	# 投影回画面上方 y≈96（原作 steam_0 眼睛位置），不贴顶也不沉入棋盘。
-	_eyes3d = Factory.make_eye_pair(self, Vector3(0.0, 2.6, -6.2))
+	# 桌对面：v0.102 变化之神渡鸦双首（黄昏麾下诸神）。双首整体放大 2.4x，
+	# 位置较旧眼睛略拉近+抬高，让双首投影占住画面上部且清晰可辨（原 2.6/-6.2 太小糊成一点）。
+	_eyes3d = Factory.make_eye_pair(self, Vector3(0.0, 2.3, -5.4))
 	# 战场烛光（核心氛围，任何档位保留）
 	Factory.make_candle(self, Vector3(-5.0, 0.0, 2.6))
 	if fine:
@@ -54,6 +93,8 @@ func build() -> void:
 	Factory.make_deck_stack(self, Vector3(6.8, 0.0, 0.9), Color("3a6a8a"), 0.92)   # 副牌堆（蓝，v0.83 左移避免贴右边缘）
 	# 记命蜡烛：桌右远角两支 = 两条命（原作右侧远桌角燃烧）
 	_life_candles = Factory.make_life_candles(self, Vector3(7.8, 0.0, -1.8))
+	# v0.102 献祭骨坛：桌右前空区（原作 f_0388s 的八角石坛+骨头托盘），献祭机位焦点。
+	_altar3d = Factory.make_bone_altar(self, Vector3(5.7, 0.0, 4.2), 0.95)
 	if fine:
 		Factory.make_candle_cluster(self, Vector3(9.6, 0.0, 2.6))
 	Factory.make_lights(self, Vector3(-5.0, 1.4, 2.6))
@@ -97,6 +138,7 @@ const REGION_ANCHORS: Dictionary = {
 	"maindeck": Vector3(5.6, 0.2, 1.0),     # 主牌堆
 	"sidedeck": Vector3(6.8, 0.2, 0.9),     # 副牌堆（v0.83 左移避免贴右边缘）
 	"candles":  Vector3(7.8, 0.9, -1.8),    # 命蜡烛
+	"altar":    Vector3(5.7, 0.35, 4.2),    # v0.102 献祭骨坛（坛面中央）
 	"enemy":    Vector3(0.0, 0.1, -2.6),    # 敌方场上（row1 中心）
 	"forecast": Vector3(0.0, 0.1, -5.0),    # 敌方预告区（row0 更远）
 	"player":   Vector3(0.0, 0.1, 2.6),     # 我方场上（row2 中心）
@@ -114,8 +156,9 @@ const REGION_NEIGHBORS: Dictionary = {
 	"book":     {"up": "scale", "down": "",       "left": "",        "right": "hand"},
 	"items":    {"up": "candles", "down": "maindeck", "left": "enemy", "right": ""},
 	"maindeck": {"up": "items", "down": "",       "left": "player",  "right": "sidedeck"},
-	"sidedeck": {"up": "candles", "down": "",     "left": "maindeck", "right": ""},
+	"sidedeck": {"up": "candles", "down": "altar", "left": "maindeck", "right": ""},
 	"candles":  {"up": "",      "down": "items",   "left": "forecast", "right": ""},
+	"altar":    {"up": "sidedeck", "down": "",    "left": "hand",     "right": ""},
 }
 
 func region_anchor(id: String) -> Vector3:
@@ -124,6 +167,252 @@ func region_anchor(id: String) -> Vector3:
 func region_neighbor(id: String, dir: String) -> String:
 	var d: Dictionary = REGION_NEIGHBORS.get(id, {})
 	return String(d.get(dir, ""))
+
+# ==================== 镜头状态机实现 ====================
+
+## 每帧统一逼近所有层：指数缓动（帧率无关）。所有状态变化都走这里，
+## 不混用 tween——这样 headless 可测、行为可预测，且 2D 跟随标志精确可控。
+func _process(delta: float) -> void:
+	if camera == null or not _built:
+		return
+	var k: float = 1.0 - exp(-11.0 * delta)
+	var moving: bool = false
+	# 聚焦层：逼近目标
+	if (_fx_focus - _target_focus).length_squared() > 0.0004:
+		_fx_focus = _fx_focus.lerp(_target_focus, k)
+		moving = true
+	else:
+		_fx_focus = _target_focus
+	if absf(_fx_focus_w - _target_focus_w) > 0.001:
+		_fx_focus_w = lerpf(_fx_focus_w, _target_focus_w, k)
+		moving = true
+	else:
+		_fx_focus_w = _target_focus_w
+	if absf(_fx_push - _target_fx_push) > 0.001:
+		_fx_push = lerpf(_fx_push, _target_fx_push, k)
+		moving = true
+	else:
+		_fx_push = _target_fx_push
+	# v0.102 预设机位层：权重与位姿一起逼近
+	if absf(_ps_w - _target_ps_w) > 0.001:
+		_ps_w = lerpf(_ps_w, _target_ps_w, k)
+		moving = true
+	else:
+		_ps_w = _target_ps_w
+	if (_ps_pos - _target_ps_pos).length_squared() > 0.0004:
+		_ps_pos = _ps_pos.lerp(_target_ps_pos, k)
+		moving = true
+	else:
+		_ps_pos = _target_ps_pos
+	if (_ps_look - _target_ps_look).length_squared() > 0.0004:
+		_ps_look = _ps_look.lerp(_target_ps_look, k)
+		moving = true
+	else:
+		_ps_look = _target_ps_look
+	# 脉冲层：自动衰减到 0
+	if absf(_pulse_push) > 0.001:
+		_pulse_push = lerpf(_pulse_push, 0.0, k)
+		moving = true
+	else:
+		_pulse_push = 0.0
+	if _cam_shake > 0.001:
+		_cam_shake = maxf(0.0, _cam_shake - delta * 3.2)
+		moving = true
+	_apply_camera()
+	_cam_moving = moving
+	# v0.102：变化之神金色流转动画（强度缓慢回落到常态缓流）
+	if _eyes3d != null:
+		var t := Time.get_ticks_msec() * 0.001
+		Factory.pulse_change_deity(_eyes3d, t, _deity_intensity)
+	if _deity_intensity > 0.001:
+		_deity_intensity = maxf(0.0, _deity_intensity - delta * 0.7)
+
+## v0.102：变化之神"注视/说话"——台词推进、献祭时调用，流转珠加速发亮后缓缓回落。
+## intensity 0.0~1.0，取最大值不叠加，避免连续调用无限累积。
+func deity_react(intensity: float = 0.8) -> void:
+	_deity_intensity = maxf(_deity_intensity, clampf(intensity, 0.0, 1.0))
+
+## 把三层叠加算成相机世界位姿。基准 pos/look 来自 v0.83 低坐姿视角，绝不改基准常量。
+func _apply_camera() -> void:
+	# 焦点：基准 look 朝聚焦锚点偏移，权重控制幅度（防棋盘推出屏）
+	var look: Vector3 = CAM_BASE_LOOK.lerp(_fx_focus, clampf(_fx_focus_w, 0.0, 1.0) * 0.34)
+	# 视线方向（基准相机指向基准焦点），前后推拉沿这条轴
+	var fwd: Vector3 = (CAM_BASE_LOOK - CAM_BASE_POS).normalized()
+	var push: float = clampf(_u_push + _fx_push + _pulse_push, PUSH_MIN, PUSH_MAX)
+	var pos: Vector3 = CAM_BASE_POS + fwd * push
+	pos.x += clampf(_u_pan_x, -PAN_X_LIMIT, PAN_X_LIMIT)
+	# 抖动：小幅随机偏移，只影响渲染位置，不改命中用的世界锚点
+	if _cam_shake > 0.001:
+		var s := _cam_shake
+		pos.x += sin(Time.get_ticks_msec() * 0.09) * s * 0.14
+		pos.y += cos(Time.get_ticks_msec() * 0.13) * s * 0.09
+	# v0.102：预设机位层——按权重把位姿插值到指定机位（低头骨坛/凑近看物件）。
+	# 命中用的世界锚点不变，2D 高亮仍走实时 unproject，故不会错位。
+	if _ps_w > 0.001:
+		pos = pos.lerp(_ps_pos, _ps_w)
+		look = look.lerp(_ps_look, _ps_w)
+	camera.position = pos
+	camera.look_at_from_position(pos, look, Vector3.UP)
+	# 推近时轻微收窄 FOV（≈1.12x），强化「凑近看」的临场感；预设机位额外收窄增强特写。
+	var fov_target: float = CAM_BASE_FOV - clampf(push, 0.0, PUSH_MAX) * 3.7
+	fov_target -= _ps_w * 6.0
+	camera.fov = fov_target
+
+func camera_moving() -> bool:
+	return _cam_moving
+
+## 一键开关：关闭时把镜头瞬间归位到基准。
+func set_camera_enabled(on: bool) -> void:
+	_cam_enabled = on
+	if not on:
+		reset_camera(true)
+		_cam_moving = false
+
+func is_camera_enabled() -> bool:
+	return _cam_enabled
+
+## 立即/平滑归位所有镜头偏移。（接口只设目标；immediate 则直接归零当前+目标）
+func reset_camera(immediate: bool = false) -> void:
+	if not _cam_enabled and not immediate:
+		return
+	if immediate:
+		_u_pan_x = 0.0; _u_push = 0.0
+		_fx_focus = Vector3.ZERO; _fx_focus_w = 0.0; _fx_push = 0.0
+		_target_focus = Vector3.ZERO; _target_focus_w = 0.0; _target_fx_push = 0.0
+		_pulse_push = 0.0; _cam_shake = 0.0
+		_ps_w = 0.0; _target_ps_w = 0.0
+		_altar_focus_count = 0
+		_apply_camera()
+		return
+	_u_pan_x = 0.0; _u_push = 0.0
+	_target_focus = Vector3.ZERO; _target_focus_w = 0.0; _target_fx_push = 0.0
+	_target_ps_w = 0.0
+	_altar_focus_count = 0
+	_cam_moving = true
+
+## 用户手动平移（A/D 或触屏横移）。相对增量，限幅累积。
+func pan_by(delta_x: float) -> void:
+	if not _cam_enabled:
+		return
+	_u_pan_x = clampf(_u_pan_x + delta_x, -PAN_X_LIMIT, PAN_X_LIMIT)
+	_cam_moving = true
+
+## 用户手动前后推拉（W/S 或滚轮）。相对增量，限幅累积。
+func push_by(delta_z: float) -> void:
+	if not _cam_enabled:
+		return
+	_u_push = clampf(_u_push + delta_z, PUSH_MIN, PUSH_MAX)
+	_cam_moving = true
+
+## 方向键跳区域：镜头聚焦到该锚点 + 轻微推近（snap-between-views）。
+func focus_region(id: String) -> void:
+	if not _cam_enabled:
+		return
+	var anchor: Vector3 = region_anchor(id)
+	if anchor == Vector3.ZERO:
+		return
+	_target_focus = anchor
+	_target_focus_w = 0.75
+	_target_fx_push = 0.22
+	_cam_moving = true
+
+## Enter/右键看详情：在聚焦基础上再推近一点，看完由上层调 clear_focus 回位。
+func inspect_focus(world: Vector3) -> void:
+	if not _cam_enabled:
+		return
+	_target_focus = world
+	_target_focus_w = 0.95
+	_target_fx_push = 0.55
+	_cam_moving = true
+
+func clear_focus() -> void:
+	if not _cam_enabled:
+		return
+	_target_focus_w = 0.0
+	_target_fx_push = 0.0
+	_cam_moving = true
+
+## 献祭刀割：镜头微推 + 抖动（配合 2D 血溅），脉冲自动衰减回位。
+func sacrifice_punch(world: Vector3) -> void:
+	if not _cam_enabled:
+		return
+	_pulse_push = 0.5
+	_cam_shake = 1.0
+	_target_focus = world
+	_target_focus_w = 0.85
+	_cam_moving = true
+
+## 出牌落位：镜头随落点轻微推近，回弹由 _pulse_push 自动衰减完成。
+func slam_punch(world: Vector3) -> void:
+	if not _cam_enabled:
+		return
+	_pulse_push = 0.34
+	_cam_shake = 0.28
+	_target_focus = world
+	_target_focus_w = 0.5
+	_cam_moving = true
+
+# ============ v0.102：预设机位 snap（原作低头看坛/凑近看物件） ============
+
+## 低头看献祭骨坛：相机移到坛前上方俯看特写。首次选中祭品调用；连续献祭由上层节流。
+## 返回本批是否已触发（供上层维护计数）。
+func sacrifice_altar() -> void:
+	if not _cam_enabled or _altar3d == null:
+		return
+	var a: Vector3 = region_anchor("altar")
+	# 坛前上方机位：x 稍靠左让坛居画面中、z 前移到桌沿、y 降低形成俯视特写
+	_target_ps_pos = Vector3(a.x - 0.7, 3.3, a.z + 3.2)
+	_target_ps_look = Vector3(a.x, 0.30, a.z)
+	_target_ps_w = 1.0
+	_cam_shake = 0.32
+	deity_react(1.0)   # 变化之神注视献祭，流转加速
+	_cam_moving = true
+
+## 通用预设机位：按区域 id 切到对应特写机位（天平/牌堆/骨坛等），回位由 release_preset。
+func snap_preset(id: String) -> void:
+	if not _cam_enabled:
+		return
+	var anchor: Vector3 = region_anchor(id)
+	if anchor == Vector3.ZERO:
+		return
+	if id == "altar":
+		sacrifice_altar()
+		return
+	# 物件类：从斜上方凑近看（保留俯角，比纯 look 偏移更有实体感）
+	var cam_pos: Vector3 = Vector3(
+		clampf(anchor.x * 0.55, -6.0, 6.0),
+		3.8,
+		clampf(anchor.z + 4.0, 2.0, 7.5)
+	)
+	_target_ps_pos = cam_pos
+	_target_ps_look = anchor
+	_target_ps_w = 0.85
+	_cam_moving = true
+
+## 回位：交还给基准视角（连续 pan/zoom/focus 层）。
+func release_preset() -> void:
+	if not _cam_enabled:
+		return
+	_target_ps_w = 0.0
+	_cam_moving = true
+
+func altar_world() -> Vector3:
+	# 用锚点常量而非 _altar3d.global_position——headless 下 add_child 后 global_transform 未刷新会返回 0。
+	# 锚点与 make_bone_altar 的 at 参数同源，是真值。
+	return region_anchor("altar")
+
+## 骨坛献祭血溅演出：在坛面闪现卡影+血迹，短生命周期后自动清理。
+func altar_sacrifice_fx() -> void:
+	if _altar3d == null:
+		return
+	var fx: Node3D = Factory.altar_sacrifice_flash(_altar3d)
+	# 0.55s 后整组淡出并释放（用节点自身 tween 缩放模拟消散）
+	if fx == null:
+		return
+	var tw := create_tween()
+	tw.tween_property(fx, "scale", Vector3(1.15, 1.0, 1.15), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(fx, "scale", Vector3(0.6, 0.6, 0.6), 0.35)
+	tw.finished.connect(func(): if is_instance_valid(fx): fx.queue_free())
 
 # ==================== 供 2D 层调用的道具接口 ====================
 
@@ -192,6 +481,20 @@ func scene_report() -> Dictionary:
 		"has_life_candles": _life_candles != null,
 		"has_board_cards": _board_cards != null,
 		"has_book": _book3d != null,
+		"has_altar": _altar3d != null,
+		"altar_world": altar_world(),
+		# v0.102 预设机位层
+		"preset_w": _ps_w,
+		"preset_pos": _ps_pos,
+		# v0.97 镜头状态机
+		"cam_enabled": _cam_enabled,
+		"cam_pos": camera.position if camera != null else Vector3.ZERO,
+		"cam_fov": camera.fov if camera != null else 0.0,
+		"cam_pan_x": _u_pan_x,
+		"cam_push": _u_push + _fx_push + _pulse_push,
+		"cam_focus_w": _fx_focus_w,
+		"cam_focus": _fx_focus,
+		"cam_shake": _cam_shake,
 	}
 
 func _check_lights_static() -> bool:

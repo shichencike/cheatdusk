@@ -63,6 +63,7 @@ var _item_slot_ids: Array = []    # v0.97 与 _item_slots 一一对应的道具 
 
 var _selected_hand: int = -1
 var _selected_sacrifice: Array = []
+var _altar_focused: bool = false   # v0.102 本批献祭是否已低头到骨坛（连续献祭只低头一次）
 var _drag_index: int = -1
 var _drag_ghost: Control = null
 var _card_nodes: Array = []
@@ -104,6 +105,11 @@ var _crt: CanvasLayer = null
 var _use_3d: bool = true   # 一键回退开关：false 则走纯 2D 木纹桌面
 var _slam_slot: int = -1
 var _slam_flash: float = 0.0
+
+# v0.97 触屏镜头手势：双指捏合=前后推拉、双指横移=左右平移（单指仍归出牌/点选，零冲突）
+var _touch_positions: Dictionary = {}  # 触点 index -> 最新位置（双指手势用）
+var _touch_last_dist: float = -1.0     # 上一帧双指间距
+var _touch_last_mid_x: float = -1.0    # 上一帧双指中点 x
 
 var _layout: Dictionary = {}
 
@@ -187,7 +193,10 @@ func _ensure_stage3d() -> void:
 ## v0.84：献祭血迹/颤抖是 tween 驱动的 0→1 衰减，CanvasItem 不会自动重绘——
 ## 这里在衰减期间持续 queue_redraw，让演出真正播放（无献祭时零开销）。
 func _process(_delta: float) -> void:
-	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001:
+	# v0.97：镜头移动时持续重绘——2D 高亮框/献祭红罩靠实时 unproject 跟随 3D 卡面，
+	# 不重绘会和镜头错位（v0.83 投影联调的坑）。
+	var cam_moving: bool = _stage3d != null and bool(_stage3d.call("camera_moving"))
+	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001 or cam_moving:
 		queue_redraw()
 
 func setup(b: Battle) -> void:
@@ -1706,11 +1715,52 @@ func _refresh_hand() -> void:
 		_hand_area.add_child(btn)
 		_card_nodes.append(btn)
 
+## v0.97 双指镜头手势：捏合=前后推拉、双指横移=左右平移。
+## 只在恰好两指时接管并吞掉事件；单指/鼠标一律放行给出牌与点选。
+func _handle_camera_touch(event: InputEvent) -> bool:
+	if _stage3d == null or not bool(_stage3d.call("is_camera_enabled")):
+		return false
+	if event is InputEventScreenTouch:
+		var t := event as InputEventScreenTouch
+		if t.pressed:
+			_touch_positions[t.index] = t.position
+		else:
+			_touch_positions.erase(t.index)
+		if _touch_positions.size() < 2:
+			_touch_last_dist = -1.0   # 不足两指，重置基线
+		return false   # touch 起落本身不吞，交给拖拽/点击系统
+	if event is InputEventScreenDrag and _touch_positions.size() >= 2:
+		var d := event as InputEventScreenDrag
+		_touch_positions[d.index] = d.position
+		var keys := _touch_positions.keys()
+		var p0: Vector2 = _touch_positions[keys[0]]
+		var p1: Vector2 = _touch_positions[keys[1]]
+		var dist: float = p0.distance_to(p1)
+		var mid_x: float = (p0.x + p1.x) * 0.5
+		if _touch_last_dist < 0.0:
+			_touch_last_dist = dist
+			_touch_last_mid_x = mid_x
+			return true
+		# 捏合张开=推近，收拢=拉远；双指整体横移=左右平移
+		var ddist: float = dist - _touch_last_dist
+		var dmid: float = mid_x - _touch_last_mid_x
+		_touch_last_dist = dist
+		_touch_last_mid_x = mid_x
+		if absf(ddist) > 1.0:
+			_stage3d.call("push_by", clampf(ddist * 0.004, -0.14, 0.14))
+		if absf(dmid) > 1.0:
+			_stage3d.call("pan_by", clampf(dmid * 0.005, -0.14, 0.14))
+		return true   # 双指期间吞掉，避免另一个触点被当成单指出牌
+	return false
+
 ## 拖拽统一由根节点 _input 托管（v0.70 修复）：
 ## 此前在按钮 gui_input 里 pressed 时重建按钮，导致 released 事件丢失、出牌从未生效。
 ## v0.79：键位优先处理（空格结算 / A D 翻印记书 / Esc 关闭 / 右键详情），再处理拖拽。
 func _input(event: InputEvent) -> void:
 	if _replaying:   # v0.87 演出期间锁定所有交互
+		return
+	# v0.97：双指镜头手势（先于一切——双指时吞掉事件，不让它变成出牌拖拽）
+	if _handle_camera_touch(event):
 		return
 	# ---- 原作键位（不受拖拽状态限制）----
 	if _handle_key(event):
@@ -1739,6 +1789,8 @@ func _cursor_move(dir: String) -> bool:
 	else:
 		_cursor_region = nxt
 		_set_hint("光标 → %s · Enter 查看" % _region_name(nxt))
+		# v0.97：镜头跟着光标 snap 到新区域（原作 snap-between-views / 镜头会动）
+		_stage3d.call("focus_region", nxt)
 	queue_redraw()
 	return true
 
@@ -1749,9 +1801,21 @@ func _cursor_confirm() -> bool:
 	if _cursor_detail:
 		_show_region_detail()
 		_set_hint("%s · 再按 Enter 收起" % _region_name(_cursor_region))
+		# v0.102：查看详情——桌面物件切到预设机位特写（原作凑近看天平/骨坛）；棋盘区用普通聚焦推近。
+		if _stage3d != null:
+			var rid: String = _cursor_region
+			if rid in ["scale", "bell", "book", "items", "maindeck", "sidedeck", "candles", "altar"]:
+				_stage3d.call("snap_preset", rid)
+			else:
+				_stage3d.call("inspect_focus", _stage3d.call("region_anchor", rid))
 	else:
 		_hide_region_detail()
 		_set_hint("")
+		# 收起详情 → 释放预设机位，回到聚焦但未推近的状态
+		if _stage3d != null:
+			_stage3d.call("release_preset")
+			_stage3d.call("clear_focus")
+			_stage3d.call("focus_region", _cursor_region)
 	queue_redraw()
 	return true
 
@@ -1877,6 +1941,33 @@ func _handle_key(event: InputEvent) -> bool:
 		else:
 			_open_codex()
 		return true
+	# v0.97 镜头控制（原作 W/S 前后、滚轮前后推拉）——书打开时不拦截
+	if _stage3d != null and not any_book_open:
+		if event is InputEventMouseButton and event.pressed:
+			var mb: int = (event as InputEventMouseButton).button_index
+			if mb == MOUSE_BUTTON_WHEEL_UP:
+				_stage3d.call("push_by", 0.22)
+				return true
+			if mb == MOUSE_BUTTON_WHEEL_DOWN:
+				_stage3d.call("push_by", -0.22)
+				return true
+		if event is InputEventKey and event.pressed:
+			var mk: Key = (event as InputEventKey).keycode
+			if mk == KEY_W:
+				_stage3d.call("push_by", 0.22)
+				return true
+			if mk == KEY_S:
+				_stage3d.call("push_by", -0.22)
+				return true
+			if mk == KEY_R:
+				_stage3d.call("reset_camera", false)
+				_set_hint("镜头已归位")
+				return true
+			if mk == KEY_V:
+				var on: bool = not bool(_stage3d.call("is_camera_enabled"))
+				_stage3d.call("set_camera_enabled", on)
+				_set_hint("镜头移动：%s" % ("开" if on else "关"))
+				return true
 	# v0.82：方向键区域导航（书/图鉴打开时不拦截，让 A/D 翻页优先）
 	if event is InputEventKey and event.pressed and not any_book_open:
 		var kc: Key = (event as InputEventKey).keycode
@@ -1900,6 +1991,15 @@ func _handle_key(event: InputEvent) -> bool:
 		if kc == KEY_D:
 			book_node.call("turn", 1)
 			return true
+	# v0.97：A/D 左右平移镜头（书未打开时；原作 Move Left/Right）
+	elif _stage3d != null and event is InputEventKey and event.pressed:
+		var mk2: Key = (event as InputEventKey).keycode
+		if mk2 == KEY_A:
+			_stage3d.call("pan_by", -0.34)
+			return true
+		if mk2 == KEY_D:
+			_stage3d.call("pan_by", 0.34)
+			return true
 	# Esc：先关书 → 再收光标详情 → 否则暂停/返回
 	if event is InputEventKey and event.pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
 		if _codex != null and is_instance_valid(_codex):
@@ -1911,6 +2011,9 @@ func _handle_key(event: InputEvent) -> bool:
 		if _cursor_detail:
 			_cursor_detail = false
 			_hide_region_detail()
+			if _stage3d != null:
+				_stage3d.call("release_preset")
+				_stage3d.call("clear_focus")
 			queue_redraw()
 			return true
 		_on_pause()
@@ -2018,8 +2121,14 @@ func _try_play(hand_index: int, lane_index: int) -> void:
 	var ok := battle.play_card(hand_index, lane_index, "player", _selected_sacrifice)
 	if ok:
 		_selected_sacrifice.clear()
+		_altar_focused = false
 		_slam_slot = lane_index
 		_slam_flash = 1.0
+		# v0.102：献祭结算完，镜头从骨坛低头位平滑回基准，再播出牌落位轻推。
+		# v0.97：出牌落格 → 镜头随落点轻微推近回弹（原作落牌的实体手感）
+		if _stage3d != null:
+			_stage3d.call("release_preset")
+			_stage3d.call("slam_punch", BoardCards3D.slot_world_center(2, lane_index))
 		if tutorial != null and tutorial.has_method("on_play"):
 			tutorial.call("on_play", hand_index, lane_index)
 		var tw := create_tween()
@@ -2076,13 +2185,28 @@ func _gui_input(event: InputEvent) -> void:
 					return
 				if tutorial != null and tutorial.has_method("can_sacrifice") and not bool(tutorial.call("can_sacrifice")):
 					return
-				if _selected_sacrifice.has(c.eid):
+				var was_selected: bool = _selected_sacrifice.has(c.eid)
+				if was_selected:
 					_selected_sacrifice.erase(c.eid)
 				elif not c.unsacrificable:
 					_selected_sacrifice.append(c.eid)
+				# v0.102：原作式献祭演出——首次选中祭品，镜头低头推到骨坛特写 + 坛面血溅；
+				# 连续献祭同一批不再重复低头（明显但不频繁），仅补一次血溅微抖。
+				if not was_selected and _stage3d != null:
+					if not _altar_focused:
+						_altar_focused = true
+						_stage3d.call("sacrifice_altar")
+						_stage3d.call("altar_sacrifice_fx")
+					else:
+						_stage3d.call("altar_sacrifice_fx")
+						_stage3d.call("sacrifice_punch", BoardCards3D.slot_world_center(2, col))
 				# v0.101：献祭反馈说清三件事——选中了谁、会永久消失、换来几滴血。
 				var sv := battle.sacrifice_value(_selected_sacrifice)
 				if _selected_sacrifice.is_empty():
+					# 全部取消 → 释放低头机位回基准
+					if _altar_focused and _stage3d != null:
+						_stage3d.call("release_preset")
+						_altar_focused = false
 					_set_hint("取消献祭")
 				else:
 					var names: Array[String] = []
