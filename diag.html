@@ -5,11 +5,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>黎善明夜 - 设备诊断</title>
 </head>
-<body style="background:#141414;color:#e8e8e8;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;font-size:16px;line-height:1.6">
+<body style="background:#141414;color:#e8e8e8;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:20px;font-size:16px;line-height:1.6">
 <h1 style="font-size:22px;margin:0 0 4px">黎善明夜 · 设备兼容性诊断</h1>
-<p style="color:#aaa;font-size:13px;margin-bottom:20px">此页检测你的设备能否运行 Godot Web 游戏。请把整页截图发给我。</p>
-<div id="verdict" style="padding:16px;border-radius:10px;font-size:18px;font-weight:bold;text-align:center;margin-bottom:18px">检测中…</div>
+<p style="color:#aaa;font-size:13px;margin:0 0 16px">点右上角刷新可重测。开启 WebAssembly 后再刷新此页应全绿。</p>
+<div id="verdict" style="padding:16px;border-radius:10px;font-size:18px;font-weight:bold;text-align:center;margin-bottom:16px">检测中…</div>
 <div id="r"></div>
+
+<div style="margin-top:26px;background:#2a2416;border:1px solid #6b5a2a;border-radius:10px;padding:16px">
+<h2 style="color:#ffc107;font-size:18px;margin:0 0 10px">如果 WebAssembly 显示"不支持"——这样开启</h2>
+<p style="font-size:14px;margin:6px 0"><b>你的 Cromite 浏览器默认关闭了 WebAssembly（隐私设置），游戏需要它才能运行。</b>只需为本网站开启一次：</p>
+<ol style="font-size:14px;padding-left:22px">
+<li style="margin:6px 0">点浏览器地址栏<b>左侧的锁形图标 🔒</b>（或"站点设置"）</li>
+<li style="margin:6px 0">找到 <b>JavaScript JIT</b> 或 <b>V8 优化器 / V8 optimizer</b>，点进去</li>
+<li style="margin:6px 0">把它改为 <b>允许（Allowed）</b></li>
+<li style="margin:6px 0">回到本页<b>刷新</b>，如果 WebAssembly 变绿，就可以去玩游戏了</li>
+</ol>
+<p style="font-size:13px;color:#bbb;margin:10px 0 0">若锁图标里没有该项：进入 浏览器<b>设置 → 网站设置 → JavaScript JIT / V8 优化器</b>，把这个网站加进允许列表。或者干脆换用系统自带浏览器 / Chrome 打开游戏地址。</p>
+</div>
 <script>
 var out=[];
 function add(k,v,ok){out.push({k:k,v:v,ok:ok});}
@@ -19,43 +31,37 @@ function add(k,v,ok){out.push({k:k,v:v,ok:ok});}
     if(gl){
       var dbg=gl.getExtension('WEBGL_debug_renderer_info');
       var rend=dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?';
-      var ver=gl.getParameter(gl.VERSION);
-      add('WebGL 2.0','支持 · '+ver,true);
+      add('WebGL 2.0','支持 · '+gl.getParameter(gl.VERSION),true);
       add('GPU 渲染器',rend,true);
     }else{add('WebGL 2.0','不支持 / 创建失败',false);}
   }catch(e){add('WebGL 2.0','检测异常: '+e.message,false);}
 })();
-(function(){
-  try{
-    var c=document.createElement('canvas');var gl=c.getContext('webgl')||c.getContext('experimental-webgl');
-    add('WebGL 1.0',gl?'支持':'不支持',!!gl);
-  }catch(e){add('WebGL 1.0','不支持',false);}
-})();
-(function(){
-  try{
-    var b=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,0x7b,0x0f,3,0,1,0]);
-    var ok=WebAssembly.validate(b);
-    add('WebAssembly SIMD',ok?'支持':'不支持',ok);
-  }catch(e){add('WebAssembly SIMD','检测失败',false);}
-})();
-try{add('WebAssembly 可用',typeof WebAssembly!=='undefined'?'支持':'不支持',typeof WebAssembly!=='undefined');}catch(e){}
+(function(){try{var c=document.createElement('canvas');var gl=c.getContext('webgl')||c.getContext('experimental-webgl');add('WebGL 1.0',gl?'支持':'不支持',!!gl);}catch(e){add('WebGL 1.0','检测异常',false);}})();
+var wasmObj=(typeof WebAssembly!=='undefined');
+add('WebAssembly 对象',wasmObj?'支持':'不支持（浏览器已禁用）',wasmObj);
+if(wasmObj){
+  var simdOk=false;
+  try{var b=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,0x7b,0x0f,3,0,1,0]);simdOk=WebAssembly.validate(b);}catch(e){}
+  add('WebAssembly SIMD',simdOk?'支持':'不支持',simdOk);
+  var baseOk=false;
+  try{baseOk=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0]));}catch(e){}
+  add('WebAssembly 基础',baseOk?'支持':'不支持',baseOk);
+}
 add('设备内存(deviceMemory)',navigator.deviceMemory?navigator.deviceMemory+' GB':'未报告',null);
 add('逻辑核心',navigator.hardwareConcurrency||'?',null);
-add('浏览器 UA',navigator.userAgent.slice(0,110),null);
 
 var box=document.getElementById('r');
-var webgl2=false;
+var wasmReady=wasmObj;
 out.forEach(function(x){
-  if(x.k==='WebGL 2.0'&&x.ok===true)webgl2=true;
   var d=document.createElement('div');
   var bg=x.ok===false?'#5a1d1d':x.ok===true?'#1d5a2d':'#2b2b2b';
   d.style.cssText='padding:10px 14px;margin:6px 0;border-radius:8px;font-size:15px;background:'+bg;
   d.innerHTML='<b>'+x.k+'</b>: '+x.v;
-  document.body.appendChild(d);
+  box.appendChild(d);
 });
 var v=document.getElementById('verdict');
-if(webgl2){v.textContent='✅ WebGL2 可用 — 游戏理论上能运行';v.style.background='#1b3a1b';v.style.color='#9f9';}
-else{v.textContent='⚠️ WebGL2 不可用 — 这就是卡住的原因';v.style.background='#3a1b1b';v.style.color='#ff9a9a';}
+if(wasmReady){v.textContent='✅ WebAssembly 可用 — 可以玩游戏了';v.style.background='#1b3a1b';v.style.color='#9f9';}
+else{v.textContent='⚠️ WebAssembly 被禁用 — 按下方步骤开启';v.style.background='#3a1b1b';v.style.color='#ff9a9a';}
 </script>
 </body>
 </html>
