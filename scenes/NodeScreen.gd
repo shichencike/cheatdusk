@@ -228,12 +228,12 @@ func _build_steam() -> void:
 		_build_steam_form()
 
 func _build_steam_form() -> void:
-	_head("蒸汽水房", "选一张造物浸泡强化：随机 +1 攻 或 +2 血；首次安全，之后有炸毁风险。")
-	var pick_lbl := UIFactory.body_text("点击选中一张造物浸泡（强化方向随机，不可自选）：")
+	_head("蒸汽水房", "铜炉里的白汽，会决定泡进去的东西变成什么样。")
+	var pick_lbl := UIFactory.body_text("取一张造物放上铜炉：")
 	_panel.add_child(pick_lbl)
 	_card_picker(_on_steam_pick, false, true)  # v0.112：首领牌归墟不可进蒸汽水房
 	_add_message()
-	_say("提示：强化方向由蒸汽随机决定（+1 攻 / +2 血）；第 1 次必成，第 2 次起炸率 22.5% / 45% / 67.5% 递增。首领牌不可浸泡。")
+	_say("浸泡的结果，蒸汽说了算。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
@@ -258,7 +258,7 @@ func _build_steam_entity() -> void:
 	title.offset_right = -200
 	title.offset_top = 14
 	_steam_overlay.add_child(title)
-	var hint := UIFactory.body_text("从下方台面取一张造物，放上铜炉浸泡 —— 蒸汽将随机赐予 +1 攻 或 +2 血。")
+	var hint := UIFactory.body_text("从下方台面取一张造物，放上铜炉 —— 白汽会决定它的去向。")
 	hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hint.offset_left = 40
 	hint.offset_right = -200
@@ -409,11 +409,11 @@ func _do_steam(pool: String, index: int) -> void:
 
 # ---------- 引雷针 ----------
 func _build_lightning() -> void:
-	_head("引雷针", "闪电劈向造物：扛过去随机得一个印记，没扛住灰飞烟灭。看运气，不看血量。")
+	_head("引雷针", "那根针指着天上。雷落下来，能不能扛住，只有试过才知道。")
 	_panel.add_child(UIFactory.body_text("点击选中一张造物引雷："))
 	_card_picker(_on_lightning_pick, false, true)  # v0.113：首领牌归墟不可进引雷针承受印记
 	_add_message()
-	_say("毁灭率逐次递增：0% → 25% → 50% → 75%，最多引雷 4 次；难度不影响闪电。死亡牌灵魂已死，承受不起印记，不可引雷。")
+	_say("云里藏着几道雷，谁也说不准哪一道会落下来。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
@@ -445,11 +445,11 @@ func _play_3d(method: String, arg: bool) -> void:
 
 # ---------- 魔法阵 ----------
 func _build_magic() -> void:
-	_head("魔法阵", "献祭一张带印记的供体，把它全部印记刻到受体上。供体永久离开牌组。")
-	_panel.add_child(UIFactory.body_text("第 1 步：点击选供体（须带印记）"))
+	_head("魔法阵", "阵纹蚀在桌面上，隐约还能看见前人刻下的痕迹。")
+	_panel.add_child(UIFactory.body_text("第 1 步：选一张造物"))
 	_card_picker(_on_magic_donor, true, true)
 	_add_message()
-	_say("受体最多接受 2 次转移；供体印记一次性全转。死亡牌不在此列——亡者承受不起印记。")
+	_say("刻阵的旧纸只剩半页，另一半早被风烧了。")
 	var btn := UIFactory.button("放弃离开")
 	btn.pressed.connect(_close)
 	_panel.add_child(btn)
@@ -462,7 +462,7 @@ func _on_magic_donor(pool: String, index: int) -> void:
 	_donor_index = index
 	_clear_panel()
 	_head("魔法阵", "第 2 步：点击选受体")
-	_panel.add_child(UIFactory.body_text("把供体的全部印记刻到这张卡上："))
+	_panel.add_child(UIFactory.body_text("第 2 步：再选一张造物"))
 	_card_picker(_on_magic_receiver, false, true)
 	_add_message()
 	var card := _events._get_card(pool, index)
@@ -520,7 +520,7 @@ func _build_packrat() -> void:
 
 ## v0.124 原 2D 表单流程（无 3D 回退）——保留以兼容 headless/弱机。
 func _build_packrat_form() -> void:
-	_head("背包客 · 全息工坊", "黄昏支起一台会发光的机器：先挑一件，它会把图纸印出来，再由我把图纸丢进火里。")
+	_head("背包客 · 全息工坊", "黄昏支起一台会发光的机器。")
 	_add_message()
 	_say("黄昏：挑一个。图纸是死的，火才是活的——烧过一遍，它才是你的。")
 	# 三选一候选（从 4 件消耗品抽 3，不重复）；已在背包里的也列出但会提示。
@@ -563,7 +563,7 @@ func _build_packrat_entity() -> void:
 	title.offset_right = -200
 	title.offset_top = 14
 	_steam_overlay.add_child(title)
-	var hint := UIFactory.body_text("挑一张图纸，打印机先印出来，黄昏再把它丢进火里赋灵。")
+	var hint := UIFactory.body_text("机器嗡嗡低鸣，几张图纸浮在台面上，等一只手来取。")
 	hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hint.offset_left = 40
 	hint.offset_right = -200
@@ -631,7 +631,7 @@ func _do_packrat_entity(iid: String, card_node: Control) -> void:
 	_sfx("cremation_reveal", 0.30)
 	if _fx != null:
 		_fx.call("pulse", self, "haloPulse")
-	_put_overlay_line("打印机嗡鸣，青色扫描光走了一遍 —— 图纸浮在半空。", "PackratStep1", 104, Color("9fe8f2"))
+	_put_overlay_line("扫描光走了一遍。", "PackratStep1", 104, Color("9fe8f2"))
 	await get_tree().create_timer(0.95).timeout
 	if not is_instance_valid(self):
 		return
@@ -659,7 +659,7 @@ func _do_packrat_entity(iid: String, card_node: Control) -> void:
 	var result_text := ""
 	var result_color := Color("d0603a")
 	if ok:
-		result_text = "【%s】浮出灰烬，落入背包 · 一次性消耗品" % nm
+		result_text = "【%s】浮出灰烬，落入背包" % nm
 		result_color = Color(color_hex)
 	else:
 		result_text = "火烧过了，但%s没能成形：%s" % [nm, String(r.get("reason", "未知原因"))]
@@ -759,7 +759,7 @@ func _blueprint_to_furnace(iid: String, nm: String) -> void:
 	swatch.custom_minimum_size = Vector2(56, 56)
 	_panel.add_child(swatch)
 	if bool(r.get("ok")):
-		_say("【%s】从火里浮出，落入背包。这件东西用一次就没了——省着点用。" % nm)
+		_say("【%s】从火里浮出，落入背包。" % nm)
 		if _fx != null:
 			_fx.call("pulse", self, "flameBurst")
 	else:

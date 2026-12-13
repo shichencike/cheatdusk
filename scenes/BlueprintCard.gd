@@ -78,7 +78,7 @@ func _draw() -> void:
 	draw_rect(r, edge, false, 2.0)
 	# 顶部小标签「图纸 · 消耗品」
 	if _font_sm != null:
-		draw_string(_font_sm, Vector2(12, 20), "图纸 · 消耗品", HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+		draw_string(_font_sm, Vector2(12, 20), "图 纸", HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 			Color("9fe8f2", 0.85))
 	# 中央道具 short 大字（道具色描边强调）
 	var short_pos := Vector2(size.x * 0.5, size.y * 0.52)
