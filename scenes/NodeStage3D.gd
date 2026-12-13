@@ -6,6 +6,7 @@ extends Node3D
 
 const Factory := preload("res://core/Stage3DFactory.gd")
 const PerfGuard := preload("res://core/PerfGuard.gd")
+const ItemCatalog := preload("res://data/ItemCatalog.gd")
 
 var camera: Camera3D = null
 var _device: Node3D = null          # 当前装置容器
@@ -20,6 +21,8 @@ var _cam_home_look: Vector3 = Vector3.ZERO
 var _cam_home_fov: float = 50.0
 var _cam_focus_w: float = 0.0          # 0=基线机位 1=推近装置
 var _cam_focus_target: float = 0.0
+# v0.125 背包客实体模式：焚炉后从灰烬浮起的真 3D 道具（切装置/退出时随 _device 释放）
+var _revealed_item: Node3D = null
 
 func _process(delta: float) -> void:
 	if camera == null:
@@ -109,6 +112,7 @@ func set_node_type(type: String) -> void:
 		_device = null
 	_device_type = type
 	_plaque = null
+	_revealed_item = null   # v0.125：旧装置连同浮出的道具一起释放，清悬空引用
 	var at := Vector3(0.0, 0.0, -0.3)
 	match type:
 		"lightning":
@@ -402,6 +406,67 @@ func play_blueprint_burn() -> void:
 				p.position = ph
 		)
 
+## v0.125 背包客实体模式终幕：黄昏焚图后，真 3D 道具实体从焚炉灰烬里升起。
+## 复用战斗桌上的四件道具低模（make_bank/scissors/hourglass/mirror），
+## 从炉膛（y 低、缩小、压暗）升起到炉口上方悬浮，自发光脉冲 + 缓慢自转，
+## 让"图纸=死、火=赋灵、道具=活过来"从文案落到可见的立体实物。
+## 无装置/无 3D 时静默返回（headless 安全），逻辑授予不依赖本演出。
+func play_item_reveal(item_id: String) -> void:
+	if _device == null or _device_type != "packrat":
+		return
+	var furnace: Node3D = _device.get_meta("furnace") as Node3D if _device.has_meta("furnace") else null
+	if furnace == null:
+		return
+	if _revealed_item != null and is_instance_valid(_revealed_item):
+		_revealed_item.queue_free()
+	_revealed_item = null
+	# 按 id 生成对应真 3D 道具，落在焚炉内（焚炉自身 scale 0.72，这里用局部坐标）。
+	# 生成点：炉膛中心稍上（furnace 局部 y≈0.34 是炭盆面）；道具从盆内升起。
+	var item: Node3D = null
+	if item_id == ItemCatalog.ID_BANK: item = Factory.make_bank(furnace, Vector3(0.0, 0.30, 0.0), 0.78)
+	elif item_id == ItemCatalog.ID_SCISSORS: item = Factory.make_scissors(furnace, Vector3(0.0, 0.30, 0.0), 0.78)
+	elif item_id == ItemCatalog.ID_HOURGLASS: item = Factory.make_hourglass(furnace, Vector3(0.0, 0.30, 0.0), 0.78)
+	elif item_id == ItemCatalog.ID_MIRROR: item = Factory.make_mirror(furnace, Vector3(0.0, 0.30, 0.0), 0.78)
+	elif item_id == ItemCatalog.ID_HAMMER: item = Factory.make_hammer(furnace, Vector3(0.0, 0.30, 0.0), 0.78)
+	if item == null:
+		return
+	_revealed_item = item
+	item.set_meta("revealed_item_id", item_id)
+	# 初始：压在炉膛里、缩小、透明感靠压暗自发光实现（低模不透明，用缩放+位移表现"从火里长出来"）。
+	var rise_from := 0.30
+	var rise_to := 1.28
+	item.position.y = rise_from
+	item.scale = Vector3(0.30, 0.30, 0.30)
+	item.rotation.y = -0.5
+	# 升起 + 放大 + 转正（弹一下，像实物凝成形）
+	var tw := _mk_tween()
+	tw.tween_interval(0.10)
+	tw.tween_property(item, "position:y", rise_to, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(item, "scale", Vector3(1.35, 1.35, 1.35), 0.5).set_trans(Tween.TRANS_BACK)
+	tw.parallel().tween_property(item, "rotation:y", 0.0, 0.5).set_trans(Tween.TRANS_BACK)
+	# 悬浮微自转（长驻，直到切装置/退出由 _kill_tweens 停掉）
+	var spin := _mk_tween()
+	spin.tween_interval(0.7)
+	spin.tween_property(item, "rotation:y", TAU, 6.0).set_trans(Tween.TRANS_LINEAR)
+	spin.set_loops()
+	# 炉膛再爆一次光（道具浮现瞬间的余焰）
+	var glow: MeshInstance3D = _device.get_meta("furnace_glow") as MeshInstance3D if _device.has_meta("furnace_glow") else null
+	if glow != null:
+		var tg := _mk_tween()
+		tg.tween_interval(0.10)
+		tg.tween_property(glow, "scale", Vector3(1.35, 1.0, 1.35), 0.12).set_trans(Tween.TRANS_BACK)
+		tg.tween_property(glow, "scale", Vector3.ONE, 0.6)
+
+## v0.125 自检：当前是否有从灰烬浮出的真 3D 道具（供 scene_report / 测试）。
+func revealed_item_report() -> Dictionary:
+	var out := {
+		"has": _revealed_item != null and is_instance_valid(_revealed_item),
+		"item_id": "",
+	}
+	if out["has"] and _revealed_item.has_meta("revealed_item_id"):
+		out["item_id"] = String(_revealed_item.get_meta("revealed_item_id"))
+	return out
+
 func reset_plaque() -> void:
 	if _plaque == null:
 		return
@@ -420,6 +485,7 @@ func scene_report() -> Dictionary:
 		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
 		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event" or _device_type == "graveyard") and _device != null and _device.has_meta("flames"),
 		"has_3d_holo_printer": _device_type == "packrat" and _device != null and _device.has_meta("blueprint") and _device.has_meta("furnace_flames"),
+		"has_3d_revealed_item": _device_type == "packrat" and _revealed_item != null and is_instance_valid(_revealed_item),
 		"has_plaque": _plaque != null,
 	}
 

@@ -7,6 +7,7 @@ extends Control
 signal node_finished()   # 结算完成、玩家关闭 → 通知地图刷新
 
 const SteamCard := preload("res://scenes/SteamCard.gd")
+const BlueprintCard := preload("res://scenes/BlueprintCard.gd")
 
 var _node_type: String = ""
 var _node_label: String = ""
@@ -510,6 +511,15 @@ var _packrat_choices: Array = []
 var _packrat_busy: bool = false
 
 func _build_packrat() -> void:
+	# v0.125 实体模式：3D 舞台在场时隐藏 2D 面板，走全息工坊实体交互（同蒸汽水房范式）。
+	# 无 3D（headless/弱机）回退原来的 2D 表单，保证可测与兼容。
+	if _use_3d and _stage3d != null:
+		_build_packrat_entity()
+	else:
+		_build_packrat_form()
+
+## v0.124 原 2D 表单流程（无 3D 回退）——保留以兼容 headless/弱机。
+func _build_packrat_form() -> void:
 	_head("背包客 · 全息工坊", "黄昏支起一台会发光的机器：先挑一件，它会把图纸印出来，再由我把图纸丢进火里。")
 	_add_message()
 	_say("黄昏：挑一个。图纸是死的，火才是活的——烧过一遍，它才是你的。")
@@ -531,6 +541,171 @@ func _build_packrat() -> void:
 	var skip := UIFactory.button("不做了，离开")
 	skip.pressed.connect(_close)
 	_panel.add_child(skip)
+
+## v0.125 背包客实体模式：3D 全息打印机 + 焚炉居中放大、镜头推近，
+## 底部一条可点选的"图纸卡"带（替代 2D 文字按钮）；点卡→飞向打印台→打印→焚炉→道具浮出→结果浮字。
+func _build_packrat_entity() -> void:
+	_entity_mode = true
+	_packrat_busy = false
+	_packrat_choices = ItemCatalog.roll_three_consumables()
+	if _box != null:
+		_box.hide()
+	if _shade != null:
+		_shade.color = Color(0.04, 0.03, 0.02, 0.10)   # 让 3D 工坊几乎全露出来
+	if _stage3d.has_method("focus_device"):
+		_stage3d.call("focus_device")   # 镜头推近全息打印机
+	# 顶部浮层：标题 + 提示 + 离开按钮
+	for c in _steam_overlay.get_children():
+		c.queue_free()
+	var title := UIFactory.title("背 包 客 · 全 息 工 坊")
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_left = 40
+	title.offset_right = -200
+	title.offset_top = 14
+	_steam_overlay.add_child(title)
+	var hint := UIFactory.body_text("挑一张图纸，打印机先印出来，黄昏再把它丢进火里赋灵。")
+	hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint.offset_left = 40
+	hint.offset_right = -200
+	hint.offset_top = 60
+	if hint is Label:
+		(hint as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_overlay.add_child(hint)
+	var leave := UIFactory.button("放弃离开")
+	leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	leave.offset_left = -170
+	leave.offset_top = 16
+	leave.pressed.connect(_close)
+	_steam_overlay.add_child(leave)
+	_steam_overlay.show()
+	# 底部图纸卡带：三张全息蓝图卡（自绘，点选飞向打印机）
+	for c in _steam_rail.get_children():
+		c.queue_free()
+	if _packrat_choices.is_empty():
+		var empty := UIFactory.body_text("（没有可打印的图纸了）")
+		_steam_rail.add_child(empty)
+	else:
+		for i in range(_packrat_choices.size()):
+			var iid := String(_packrat_choices[i])
+			var card: Control = BlueprintCard.new()
+			card.setup(i, iid, GameState.has_item(iid))
+			card.custom_minimum_size = Vector2(150, 186)
+			card.size = Vector2(150, 186)
+			card.picked.connect(_on_packrat_entity_pick)
+			_steam_rail.add_child(card)
+	_steam_rail.get_parent().show()
+
+## v0.125 点图纸卡：先飞向全息打印台（其余卡淡出），再走打印→焚炉→浮出三段演出。
+func _on_packrat_entity_pick(index: int, card_node: Control) -> void:
+	if _packrat_busy or index < 0 or index >= _packrat_choices.size():
+		return
+	_packrat_busy = true
+	if DisplayServer.get_name() == "headless":
+		_do_packrat_entity(String(_packrat_choices[index]), card_node)
+		return
+	# 目标：画面左中（3D 打印台投影位置），对齐打印机受图台。
+	var target_screen := Vector2(size.x * 0.40, size.y * 0.50)
+	var xform := card_node.get_global_transform_with_canvas()
+	var card_center_screen: Vector2 = xform.origin + (card_node.size * 0.5) * xform.get_scale()
+	var delta := target_screen - card_center_screen
+	var target_local_center: Vector2 = card_node.position + delta / xform.get_scale()
+	var tw: Tween = card_node.call("fly_to", target_local_center)
+	for c in _steam_rail.get_children():
+		if c != card_node and c is Control:
+			var otw := create_tween()
+			otw.tween_property(c as Control, "modulate:a", 0.22, 0.3)
+	await tw.finished
+	if not is_instance_valid(self):
+		return
+	_do_packrat_entity(String(_packrat_choices[index]), card_node)
+
+## v0.125 实体模式三段演出：打印图纸 → 黄昏焚炉 → 真3D道具浮出 → 顶部结果浮字。
+## 逻辑授予仍走 NodeEvents.grant_blueprint_item（不依赖演出，headless 直接结算）。
+func _do_packrat_entity(iid: String, card_node: Control) -> void:
+	var def := ItemCatalog.by_id(iid)
+	var nm := String(def.get("name", iid))
+	# 第一段：打印图纸（3D 打印头下落 + 扫描光 + 清鸣音效）
+	if _stage3d != null and _stage3d.has_method("play_print_blueprint"):
+		_stage3d.call("play_print_blueprint")
+	_sfx("cremation_ignite", 0.0)
+	_sfx("cremation_reveal", 0.30)
+	if _fx != null:
+		_fx.call("pulse", self, "haloPulse")
+	_put_overlay_line("打印机嗡鸣，青色扫描光走了一遍 —— 图纸浮在半空。", "PackratStep1", 104, Color("9fe8f2"))
+	await get_tree().create_timer(0.95).timeout
+	if not is_instance_valid(self):
+		return
+	# 第二段：黄昏接过图纸投入焚炉（四段音效签名）
+	if _stage3d != null and _stage3d.has_method("play_blueprint_burn"):
+		_stage3d.call("play_blueprint_burn")
+	_sfx("cremation_ignite", 0.0)
+	_sfx("cremation_crackle", 0.22)
+	_sfx("cremation_ash", 0.5)
+	_sfx("cremation_reveal", 0.8)
+	_put_overlay_line("黄昏：纸上的东西没有命。火烧过，它才活。", "PackratStep2", 104, Color("d8a24a"))
+	var r: Dictionary = _events.grant_blueprint_item(iid, GameState)
+	await get_tree().create_timer(0.9).timeout
+	if not is_instance_valid(self):
+		return
+	# 第三段：真 3D 道具从灰烬浮起（复用战斗桌上道具低模）
+	if _stage3d != null and _stage3d.has_method("play_item_reveal"):
+		_stage3d.call("play_item_reveal", iid)
+	if is_instance_valid(card_node):
+		var ctw := create_tween()
+		ctw.tween_property(card_node, "modulate:a", 0.0, 0.4)
+	# 顶部结果浮字 + 返回地图按钮
+	var ok: bool = bool(r.get("ok"))
+	var color_hex := String(r.get("color", "b8943f"))
+	var result_text := ""
+	var result_color := Color("d0603a")
+	if ok:
+		result_text = "【%s】浮出灰烬，落入背包 · 一次性消耗品" % nm
+		result_color = Color(color_hex)
+	else:
+		result_text = "火烧过了，但%s没能成形：%s" % [nm, String(r.get("reason", "未知原因"))]
+	_put_overlay_line(result_text, "PackratResult", 100, result_color, 22)
+	if _fx != null and ok:
+		_fx.call("pulse", self, "flameBurst")
+	# 淡出底部卡带，把注意力留给炉前浮出的道具
+	if _steam_rail != null and _steam_rail.get_parent() != null:
+		var rail_tw := create_tween()
+		rail_tw.tween_interval(0.2)
+		rail_tw.tween_property(_steam_rail.get_parent(), "modulate:a", 0.0, 0.4)
+	# 移除"放弃离开"，放"返回地图"（立即 remove_child 避免与新按钮争位一帧）
+	var old_leave: Button = null
+	for c in _steam_overlay.get_children():
+		if c is Button and (c as Button).text == "放弃离开":
+			old_leave = c as Button
+			break
+	if old_leave != null:
+		_steam_overlay.remove_child(old_leave)
+		old_leave.queue_free()
+	var done := UIFactory.button("返回地图")
+	done.name = "DoneButton"
+	done.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	done.offset_left = -170
+	done.offset_top = 16
+	done.pressed.connect(_close)
+	_steam_overlay.add_child(done)
+	_packrat_busy = false
+
+## 往顶部浮层写一行居中浮字（同名旧行先清掉，避免堆叠）。
+func _put_overlay_line(text: String, node_name: String, top: int, color: Color, size: int = 18) -> void:
+	# 三段进度文字互斥：写新行前清掉所有 PackratStep*/PackratResult，避免叠字。
+	for c in _steam_overlay.get_children():
+		if c is Label and String((c as Label).name).begins_with("Packrat"):
+			c.queue_free()
+	var line := UIFactory.body_text(text)
+	line.name = node_name
+	line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	line.offset_left = 40
+	line.offset_right = -40
+	line.offset_top = top
+	line.add_theme_font_size_override("font_size", size)
+	line.add_theme_color_override("font_color", color)
+	if line is Label:
+		(line as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_overlay.add_child(line)
 
 func _on_packrat_pick(index: int) -> void:
 	if _packrat_busy or index < 0 or index >= _packrat_choices.size():
