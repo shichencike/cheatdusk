@@ -315,6 +315,9 @@ func _log(level: String, message: String) -> void:
 const SHOP_ITEM_PRICES: Dictionary = {"bank": 3, "scissors": 4, "hourglass": 5, "mirror": 4}
 const SHOP_CARD_POOL: Array[String] = ["raven", "stag", "boar", "golem"]
 const SHOP_CARD_PRICES: Dictionary = {"raven": 7, "stag": 8, "boar": 9, "golem": 10}
+## v0.128 贪婪商人：每次交易先收 2 筹码进门费；连进门费都掏不出 → 被赶出柜台。
+const SHOP_ENTRY_FEE: int = 2
+const SHOP_ITEM_SLOTS: int = 2
 
 ## 生成货架：道具区（未持有的消耗品）+ 卡牌区（王牌 1 + 稀有 3），
 ## 每项带 price/affordable/owned。chips_api 为 GameState（读 chips），可空（默认 0）。
@@ -324,8 +327,15 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 	if chips_api != null and chips_api.has_method("chips"):
 		balance = int(chips_api.call("chips"))
 	var offers: Array = []
-	# 道具区：4 件消耗品，固定顺序（价格由低到高，货架左→右）
-	for iid in ["bank", "scissors", "hourglass", "mirror"]:
+	# 道具区：从 4 件消耗品里随机抽 2 件（v0.128：不再全摆，两个随机）
+	var item_pool: Array = ItemCatalog.consumable_ids()
+	for i in range(item_pool.size() - 1, 0, -1):
+		var j := int(_roll() * float(i + 1))
+		var tmp: String = item_pool[i]
+		item_pool[i] = item_pool[j]
+		item_pool[j] = tmp
+	for k in range(mini(SHOP_ITEM_SLOTS, item_pool.size())):
+		var iid := String(item_pool[k])
 		var def := ItemCatalog.by_id(iid)
 		if def.is_empty():
 			continue
@@ -334,7 +344,7 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 			"kind": "item", "id": iid,
 			"name": String(def.get("name", iid)), "short": String(def.get("short", "")),
 			"desc": String(def.get("desc", "")), "color": String(def.get("color", "")),
-			"price": price, "affordable": balance >= price,
+			"price": price, "affordable": balance >= price + SHOP_ENTRY_FEE,
 			"owned": _item_owned(iid, chips_api),
 		})
 	# 卡牌区：流派王牌（必在）+ 3 张稀有卡（洗牌取 3）
@@ -361,8 +371,8 @@ func _card_offer(card_id: String, price: int, balance: int, sub_kind: String) ->
 	return {
 		"kind": "card", "sub": sub_kind, "id": card_id,
 		"name": nm, "short": nm.substr(0, 1),
-		"desc": desc, "color": "b8943f",
-		"price": price, "affordable": balance >= price,
+		"desc": desc, 		"color": "b8943f",
+		"price": price, "affordable": balance >= price + SHOP_ENTRY_FEE,
 		"owned": false,
 	}
 
@@ -372,8 +382,10 @@ func _item_owned(item_id: String, chips_api: Node) -> bool:
 	return false
 
 ## 购买第 index 件货架商品。chips_api=GameState（扣筹码/查持有），items_api=GameState（授予道具）。
-## 校验：index 有效→筹码足→不重复持有→授予成功才扣筹码（原子：授予失败不扣）。
-## 返回 {ok, kind, id, name, price, balance, reason, seq}。
+## v0.128 贪婪商人：每次交易先收 SHOP_ENTRY_FEE=2 筹码进门费，与货价一并扣。
+## 校验顺序：index 有效 → 连进门费都没有(expelled，被赶走) → 货价不够(普通拒绝) →
+## 不重复持有 → 授予成功才扣款（原子：授予失败不扣）。
+## 返回 {ok, expelled, kind, id, name, price, entry_fee, total, balance, reason, seq}。
 func shop_buy(index: int, side: String, offers: Array, chips_api: Node = null, items_api: Node = null) -> Dictionary:
 	if index < 0 or index >= offers.size():
 		return {"ok": false, "reason": "货架无此商品"}
@@ -382,13 +394,35 @@ func shop_buy(index: int, side: String, offers: Array, chips_api: Node = null, i
 	var kind := String(offer.get("kind", ""))
 	var iid := String(offer.get("id", ""))
 	var nm := String(offer.get("name", iid))
+	var total := price + SHOP_ENTRY_FEE
 	# 取 GameState（注入优先，兜底 autoload）
 	var gs := chips_api
 	if gs == null:
 		gs = Engine.get_main_loop().root.get_node_or_null("GameState")
 	var bal := int(gs.call("chips")) if gs != null and gs.has_method("chips") else 0
-	if bal < price:
-		return {"ok": false, "reason": "筹码不够", "price": price, "balance": bal}
+	# 贪婪商人：连 2 筹码进门费都掏不出 → 愤怒赶客（不扣、不授予，UI 负责演出赶走）
+	if bal < SHOP_ENTRY_FEE:
+		var expel_rec := {
+			"seq": shop_ledger.size() + 1, "kind": "expel", "id": "", "name": nm,
+			"price": price, "entry_fee": SHOP_ENTRY_FEE, "granted": false,
+			"balance_after": bal, "expelled": true,
+		}
+		shop_ledger.append(expel_rec)
+		_log("info", "商人愤怒：余额 %d 连 %d 筹码进门费都掏不出，赶客（第 %d 笔）" % [
+			bal, SHOP_ENTRY_FEE, int(expel_rec["seq"])])
+		return {
+			"ok": false, "expelled": true, "kind": kind, "id": iid, "name": nm,
+			"price": price, "entry_fee": SHOP_ENTRY_FEE, "total": total,
+			"balance": bal, "seq": int(expel_rec["seq"]),
+			"reason": "商人愤怒：连进门费都掏不出，被赶出柜台",
+		}
+	# 能进门但货价不够（普通拒绝，不赶客）
+	if bal < total:
+		return {
+			"ok": false, "expelled": false, "kind": kind, "id": iid, "name": nm,
+			"price": price, "entry_fee": SHOP_ENTRY_FEE, "total": total, "balance": bal,
+			"reason": "筹码不够（含 2 筹码进门费）",
+		}
 	# 授予（先授予，成功再扣筹码，避免"扣了钱没拿到货"）
 	var granted := false
 	if kind == "item":
@@ -398,20 +432,22 @@ func shop_buy(index: int, side: String, offers: Array, chips_api: Node = null, i
 	elif kind == "card":
 		if _editor != null and _editor.collection.can_add():
 			granted = _editor.collection.add(CardInstance.new(iid))
-	# 扣筹码（授予成功才扣）
+	# 扣筹码：进门费 + 货价（授予成功才扣）
 	var new_bal := bal
 	if granted and gs != null and gs.has_method("spend_chips"):
-		gs.call("spend_chips", price)
+		gs.call("spend_chips", total)
 		new_bal = int(gs.call("chips"))
 	var record := {
 		"seq": shop_ledger.size() + 1, "kind": kind, "id": iid, "name": nm,
-		"price": price, "granted": granted, "balance_after": new_bal,
+		"price": price, "entry_fee": SHOP_ENTRY_FEE, "granted": granted,
+		"balance_after": new_bal, "expelled": false,
 	}
 	shop_ledger.append(record)
-	_log("info", "商人交易：花 %d 筹码买【%s】%s（余额 %d，第 %d 笔）" % [
-		price, nm, "成功" if granted else "失败", new_bal, int(record["seq"])])
+	_log("info", "商人交易：花 %d 筹码（货价 %d + 进门费 %d）买【%s】%s（余额 %d，第 %d 笔）" % [
+		total, price, SHOP_ENTRY_FEE, nm, "成功" if granted else "失败", new_bal, int(record["seq"])])
 	return {
-		"ok": granted, "kind": kind, "id": iid, "name": nm,
-		"price": price, "balance": new_bal, "seq": int(record["seq"]),
+		"ok": granted, "expelled": false, "kind": kind, "id": iid, "name": nm,
+		"price": price, "entry_fee": SHOP_ENTRY_FEE, "total": total,
+		"balance": new_bal, "seq": int(record["seq"]),
 		"reason": "" if granted else "背包/牌组已满，或已持有该道具",
 	}

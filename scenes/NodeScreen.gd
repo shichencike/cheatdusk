@@ -543,6 +543,14 @@ func _build_merchant_entity() -> void:
 	title.offset_right = -200
 	title.offset_top = 14
 	_steam_overlay.add_child(title)
+	# 进门费铭牌：贪婪商人每次交易先收 2 筹码（信息不是教学）
+	var fee_tag := UIFactory.body_text("入柜 2 筹码")
+	fee_tag.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	fee_tag.offset_left = -360
+	fee_tag.offset_top = 64
+	fee_tag.add_theme_font_size_override("font_size", 16)
+	fee_tag.add_theme_color_override("font_color", Color("c8623e"))
+	_steam_overlay.add_child(fee_tag)
 	# 筹码余额浮字（购买后刷新）
 	_shop_balance_label = UIFactory.body_text("")
 	_shop_balance_label.name = "ShopBalance"
@@ -585,18 +593,20 @@ func _build_shop_rail() -> void:
 
 ## 2D 回退（headless/弱机）：文字货架 + 价格 + 购买按钮，逻辑与实体模式同一套 shop_buy。
 func _build_merchant_form() -> void:
-	_head("商人 · 赌场柜台", "筹码 %d" % GameState.chips())
+	_head("商人 · 赌场柜台", "筹码 %d · 入门 2" % GameState.chips())
 	_add_message()
 	_say("兜帽商人推开筹码盘：想清楚再押，柜台不赊账。")
 	for i in range(_shop_offers.size()):
 		var offer: Dictionary = _shop_offers[i]
 		var nm := String(offer.get("name", "?"))
-		var price := int(offer.get("price", 0))
+		var total := int(offer.get("price", 0)) + int(NodeEvents.SHOP_ENTRY_FEE)
 		var tag := "牌" if String(offer.get("kind", "")) == "card" else "物"
-		var can := bool(offer.get("affordable", false)) and not bool(offer.get("owned", false))
+		var owned := bool(offer.get("owned", false))
+		var can := bool(offer.get("affordable", false))
+		# v0.128：买不起不禁用（点了才有商人反应/赶客），仅已拥有禁用
 		var btn := UIFactory.button("[%s] %s · %d 筹码%s" % [
-			tag, nm, price, "（已拥有）" if bool(offer.get("owned", false)) else "（不足）" if not can else ""])
-		btn.disabled = not can
+			tag, nm, total, "（已拥有）" if owned else "（不足）" if not can else ""])
+		btn.disabled = owned
 		btn.custom_minimum_size = Vector2(0, 46)
 		btn.pressed.connect(_on_shop_pick.bind(i, null))
 		_panel.add_child(btn)
@@ -609,7 +619,9 @@ func _on_shop_pick(index: int, card_node: Control = null) -> void:
 	if _shop_busy or index < 0 or index >= _shop_offers.size():
 		return
 	var offer: Dictionary = _shop_offers[index]
-	if not bool(offer.get("affordable", false)) or bool(offer.get("owned", false)):
+	# v0.128：买不起也点得动——赶客判定交给 shop_buy（余额<进门费才赶，否则普通拒绝）。
+	# 仅已拥有拦截；灰显的卡仍可点击以触发商人反应。
+	if bool(offer.get("owned", false)):
 		return
 	_shop_busy = true
 	if card_node != null and is_instance_valid(card_node) and DisplayServer.get_name() != "headless":
@@ -636,6 +648,21 @@ func _do_shop_buy(index: int, offer: Dictionary, card_node: Control) -> void:
 	# 结算（扣筹码 + 授予 + 账本）——与演出解耦，headless 也走这里。
 	var r: Dictionary = _events.shop_buy(index, GameState.side_deck, _shop_offers, GameState, GameState)
 	var ok := bool(r.get("ok", false))
+	var expelled := bool(r.get("expelled", false))
+	var total := int(r.get("total", price + int(NodeEvents.SHOP_ENTRY_FEE)))
+	# v0.128 赶客：连 2 筹码进门费都掏不出 → 愤怒演出 → 延迟踢出节点
+	if expelled:
+		_sfx("scale_weight", 0.0)
+		if _stage3d != null and _stage3d.has_method("play_merchant_expel"):
+			_stage3d.call("play_merchant_expel")
+		_put_shop_line("商人暴怒：连进门费都掏不出——滚！", 100, Color("e04028"), 24)
+		_refresh_shop_balance()
+		_shop_busy = true
+		await get_tree().create_timer(1.2).timeout
+		if not is_instance_valid(self):
+			return
+		_close()
+		return
 	# 3D 购买演出：筹码弹飞 + 商品浮现（仅成功时给商品，失败只有筹码不动）
 	if ok and _stage3d != null and _stage3d.has_method("play_shop_buy"):
 		_stage3d.call("play_shop_buy", kind, iid)
@@ -648,7 +675,7 @@ func _do_shop_buy(index: int, offer: Dictionary, card_node: Control) -> void:
 	var result_text := ""
 	var result_color := Color("d0603a")
 	if ok:
-		result_text = "【%s】归你了 · 花去 %d 筹码" % [nm, price]
+		result_text = "【%s】归你了 · 花去 %d 筹码（含入门 2）" % [nm, total]
 		result_color = Color("f0d878") if kind == "item" else Color("d8a24a")
 	else:
 		result_text = "柜台摇头：%s" % String(r.get("reason", "交易未成"))

@@ -519,6 +519,42 @@ func play_shop_buy(kind: String, item_id: String) -> void:
 	spin.tween_property(item, "rotation:y", TAU, 7.0).set_trans(Tween.TRANS_LINEAR)
 	spin.set_loops()
 
+## v0.128 贪婪商人赶客演出：轮盘灯转红急旋、柜台左右猛晃、筹码塔倾倒散落。
+## 触发：余额连 2 筹码进门费都不够。只做舞台演出，关闭节点由 NodeScreen 编排。
+func play_merchant_expel() -> void:
+	if _device == null or _device_type != "merchant":
+		return
+	# 轮盘灯：转红 + 急旋
+	var wheel: Node3D = _device.get_meta("wheel") as Node3D if _device.has_meta("wheel") else null
+	if wheel != null and is_instance_valid(wheel):
+		for c in wheel.get_children():
+			if c is OmniLight3D:
+				var lt := _mk_tween()
+				lt.tween_property(c as OmniLight3D, "light_color", Color("d81c10"), 0.15)
+				lt.parallel().tween_property(c as OmniLight3D, "light_energy", 1.8, 0.15)
+		var wt := _mk_tween()
+		wt.tween_property(wheel, "rotation:y", TAU * 5.0, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	# 柜台整体左右猛晃后定住（愤怒拍柜）
+	var shake := _mk_tween()
+	shake.tween_property(_device, "rotation:z", 0.06, 0.06)
+	shake.tween_property(_device, "rotation:z", -0.05, 0.09)
+	shake.tween_property(_device, "rotation:z", 0.03, 0.08)
+	shake.tween_property(_device, "rotation:z", 0.0, 0.12)
+	# 筹码塔倾倒：每座塔绕 x 轴翻倒、位置散开
+	var towers: Array = _device.get_meta("chip_towers") as Array if _device.has_meta("chip_towers") else []
+	for t in towers:
+		# chip_towers 每项是筹码 MeshInstance 数组，塔节点 = 首枚筹码的 parent。
+		var tower: Node3D = null
+		if t is Array and not (t as Array).is_empty():
+			var first: Object = (t as Array)[0]
+			if first is Node3D:
+				tower = (first as Node3D).get_parent() as Node3D
+		if tower != null and is_instance_valid(tower):
+			var dir := 1.0 if tower.position.x >= 0.0 else -1.0
+			var tt := _mk_tween()
+			tt.tween_property(tower, "rotation:z", dir * 1.1, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tt.parallel().tween_property(tower, "position:x", tower.position.x + dir * 0.5, 0.5)
+
 func reset_plaque() -> void:
 	if _plaque == null:
 		return

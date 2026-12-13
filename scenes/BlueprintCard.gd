@@ -9,6 +9,7 @@ signal picked(index: int, card_node: Control)
 
 const VT := preload("res://core/VisualTheme.gd")
 const ITEMS := preload("res://data/ItemCatalog.gd")
+const ItemArt := preload("res://core/ItemArt.gd")
 
 var item_index: int = -1
 var item_id: String = ""
@@ -80,13 +81,12 @@ func _draw() -> void:
 	if _font_sm != null:
 		draw_string(_font_sm, Vector2(12, 20), "图 纸", HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 			Color("9fe8f2", 0.85))
-	# 中央道具 short 大字（道具色描边强调）
-	var short_pos := Vector2(size.x * 0.5, size.y * 0.52)
-	if _font_big != null:
-		var tw: float = _font_big.get_string_size(item_short).x
-		short_pos.x -= tw * 0.5
-		draw_string(_font_big, short_pos, item_short, HORIZONTAL_ALIGNMENT_LEFT, -1, 46,
-			item_color)
+	# 中央道具木刻线描图标（青色单色全息投影，取代单个大字）
+	var icon_c := Vector2(size.x * 0.5, size.y * 0.46)
+	var icon_sz := minf(size.x * 0.62, size.y * 0.44)
+	ItemArt.draw_icon(self, icon_c, icon_sz, item_id, true, Color("8fe6f2"))
+	# 图标下方的投影辉光
+	draw_circle(Vector2(size.x * 0.5, size.y * 0.66), icon_sz * 0.34, Color("3a9aa8", 0.18))
 	# 道具名
 	if _font_sm != null:
 		var nw: float = _font_sm.get_string_size(item_name).x
