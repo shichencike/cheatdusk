@@ -18,6 +18,8 @@ var _board_cards: Node3D = null
 var _book3d: Node3D = null
 var _altar3d: Node3D = null       # v0.102 献祭骨坛（低头献祭机位的焦点）
 var _hammer3d: Node3D = null      # v0.116 桌右 3D 实体锤子（替代 2D CRT 道具屏）
+## v0.118 桌右一排 5 件实体道具（锤子+存钱罐+剪刀+沙漏+搜牌镜），id→Node3D。
+var _items3d: Dictionary = {}
 var _sacrifice_marks: Array = []  # v0.104 骨坛外环累积的献祭痕迹（每件永久造物一枚）
 var _built: bool = false
 
@@ -89,9 +91,16 @@ func build() -> void:
 	_scale3d = Factory.make_scale(self, Vector3(-5.6, 0.0, -1.0), 1.05)
 	_bell3d = Factory.make_bell(self, Vector3(-4.8, 0.0, 0.4))
 	_book3d = Factory.make_book(self, Vector3(-4.3, 0.0, 3.5), 1.05)
-	# 右桌（里→外）：v0.116 恢复桌上 3D 实体锤子（木刻贴图+立体锤头），替代 2D CRT 道具屏。
-	# 锤子摆右桌里侧（避开主牌堆 z=1.0 与蜡烛 z=-1.8），主/副牌堆实体卡背靠外 → 蜡烛在右远桌角。
-	_hammer3d = Factory.make_hammer(self, Vector3(5.6, 0.0, -1.6), 1.0)   # 对齐 region_anchor("items")
+	# 右桌（里→外）：v0.118 桌上 5 件实体道具一排（锤子居中对齐 items 锚点，两侧 4 件）。
+	# 避开主牌堆 z=1.0 与蜡烛，主/副牌堆实体卡背靠外 → 蜡烛在右远桌角。
+	# v118 图证：透视俯角下 z 差 0.5 会被压扁 → 改明显两排(z 差 1.4)、x 间距 1.0，避免穿插。
+	# 后排(z=-2.9)：存钱罐/剪刀/沙漏；前排(z=-1.5)：锤子(对齐 items 锚点)/搜牌镜。
+	_hammer3d = Factory.make_hammer(self, Vector3(5.1, 0.0, -1.5), 0.82)   # 对齐 region_anchor("items")
+	_items3d[ItemCatalog.ID_HAMMER] = _hammer3d
+	_items3d[ItemCatalog.ID_BANK] = Factory.make_bank(self, Vector3(4.6, 0.0, -2.9), 0.80)
+	_items3d[ItemCatalog.ID_SCISSORS] = Factory.make_scissors(self, Vector3(5.6, 0.0, -2.9), 0.80)
+	_items3d[ItemCatalog.ID_HOURGLASS] = Factory.make_hourglass(self, Vector3(6.6, 0.0, -2.9), 0.80)
+	_items3d[ItemCatalog.ID_MIRROR] = Factory.make_mirror(self, Vector3(6.3, 0.0, -1.5), 0.80)
 	Factory.make_deck_stack(self, Vector3(5.6, 0.0, 1.0), Color("9c2a20"), 1.0)    # 主牌堆（红）
 	Factory.make_deck_stack(self, Vector3(6.8, 0.0, 0.9), Color("3a6a8a"), 0.92)   # 副牌堆（蓝，v0.83 左移避免贴右边缘）
 	# 记命蜡烛：桌右远角两支 = 两条命（原作右侧远桌角燃烧）
@@ -137,7 +146,7 @@ const REGION_ANCHORS: Dictionary = {
 	"scale":    Vector3(-5.6, 1.3, -1.0),   # 天平（立柱中段）
 	"bell":     Vector3(-4.8, 0.5, 0.4),    # 铃铛（v0.83 归位：天平正下方、离棋盘一线）
 	"book":     Vector3(-4.3, 0.2, 3.5),    # 规则书
-	"items":    Vector3(5.6, 0.4, -1.6),    # 道具区（v0.99 起为 BattleScreen 2D 大屏；锚点保留供光标详情定位）
+	"items":    Vector3(5.1, 0.4, -1.5),    # 道具区（v0.118 锤子居中前排）
 	"maindeck": Vector3(5.6, 0.2, 1.0),     # 主牌堆
 	"sidedeck": Vector3(6.8, 0.2, 0.9),     # 副牌堆（v0.83 左移避免贴右边缘）
 	"candles":  Vector3(7.8, 0.9, -1.8),    # 命蜡烛
@@ -507,7 +516,39 @@ func _dim_hammer_tree(node: Node, available: bool) -> void:
 
 ## 锤子在世界坐标的位置（供 BattleScreen 投影成屏幕点击热区）。
 func hammer_world() -> Vector3:
-	return _hammer3d.global_position if _hammer3d != null else Vector3(5.6, 0.5, -1.6)
+	return _hammer3d.global_position if _hammer3d != null else Vector3(5.1, 0.5, -1.5)
+
+## ============ v0.118 物件道具统一视觉接口 ============
+## 按本场持有/可用状态设亮暗：available_ids 里有的亮、其余压暗。
+## 未持有也是压暗（桌上仍摆着，像摆设），用尽同样压暗。
+func set_items_available(available_ids: Array) -> void:
+	for id in _items3d.keys():
+		var on: bool = available_ids.has(id)
+		var node: Node3D = _items3d[id] as Node3D
+		if node != null:
+			node.set_meta("usable", on)
+			_dim_hammer_tree(node, on)   # 复用压暗遍历（通用）
+
+## 某道具世界坐标（供 BattleScreen 投影屏幕热区）。
+func item_world(id: String) -> Vector3:
+	var node: Node3D = _items3d.get(id) as Node3D
+	# 道具是 stage 直接子节点，position 即桌面坐标；用 position 避免首帧矩阵未更新时 global=0。
+	return node.position if node != null else Vector3(5.1, 0.5, -1.5)
+
+## 使用演出：道具轻微跳起+缩放脉冲（按 id 区分方向）。
+func play_item_fx(id: String) -> void:
+	var node: Node3D = _items3d.get(id) as Node3D
+	if node == null:
+		return
+	var base_y := node.position.y
+	var tw := create_tween()
+	tw.tween_property(node, "position:y", base_y + 0.18, 0.10).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(node, "position:y", base_y, 0.22).set_trans(Tween.TRANS_BOUNCE)
+	var body: Node3D = node.get_meta("body") as Node3D if node.has_meta("body") else null
+	if body != null:
+		var bt := create_tween()
+		bt.tween_property(body, "scale", Vector3(1.15, 1.15, 1.15), 0.08)
+		bt.tween_property(body, "scale", Vector3.ONE, 0.20).set_trans(Tween.TRANS_BOUNCE)
 
 ## 剩余命数 → 吹熄记命蜡烛
 func set_lives(lives: int) -> void:
@@ -553,6 +594,8 @@ func scene_report() -> Dictionary:
 		"has_bell": _bell3d != null,
 		"has_hammer": _hammer3d != null,
 		"hammer_world": hammer_world(),
+		"item_ids": _items3d.keys(),       # v0.118 桌上 5 件道具
+		"has_items": _items3d.size() == 5,
 		"has_eyes": _eyes3d != null,
 		"has_life_candles": _life_candles != null,
 		"has_board_cards": _board_cards != null,

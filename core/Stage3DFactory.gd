@@ -294,9 +294,9 @@ static func make_hammer(parent: Node3D, at: Vector3 = Vector3(5.6, 0.0, -1.6), s
 	var wood := Color("8a5a2b")
 	var iron := Color("80838a")
 	var brass := Color("b4933f")
-	var wood_e := Color("281607")
-	var iron_e := Color("202225")
-	var brass_e := Color("2c2309")
+	var wood_e := Color("9c6c28")
+	var iron_e := Color("9a9ea8")
+	var brass_e := Color("b48f2c")
 
 	# 底座：锤子杵在桌面上的圆盘
 	make_cylinder(root, Vector3(0, 0.035 * s, 0), 0.30 * s, 0.07 * s, Color("3a2a16"), Color("120c05"))
@@ -321,6 +321,87 @@ static func make_hammer(parent: Node3D, at: Vector3 = Vector3(5.6, 0.0, -1.6), s
 	root.set_meta("head", head)          # 挥击时锤头脉冲放大
 	root.set_meta("body", handle)        # 兼容旧接口（set_hammer_available 已改为整把遍历压暗）
 	root.set_meta("rest_rotation_x", rest_x)  # 挥击动画回位基准角
+	root.set_meta("usable", true)
+	return root
+
+## ============ v0.118 四件物件道具低模实体（与锤子同一套原语/风格）============
+## 每件返回 Node3D，带 meta usable（可用态压暗用）。均立在桌面小底座上。
+
+## 存钱罐：陶猪罐——球体罐身 + 猪嘴 + 四蹄 + 顶部投币缝。
+static func make_bank(parent: Node3D, at: Vector3, s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Bank3D"
+	root.position = at
+	parent.add_child(root)
+	var clay := Color("c8a878"); var clay_e := Color("c9a060")
+	make_cylinder(root, Vector3(0, 0.035*s, 0), 0.26*s, 0.07*s, Color("3a2a16"), Color("120c05"))  # 底座
+	var body := make_sphere(root, Vector3(0, 0.30*s, 0), 0.30*s, clay, clay_e)                        # 罐身
+	body.scale = Vector3(1.15, 0.85, 0.9)
+	make_cylinder(root, Vector3(0.30*s, 0.26*s, 0), 0.11*s, 0.12*s, clay, clay_e, 10).rotation.z = deg_to_rad(90.0)  # 猪嘴
+	make_box(root, Vector3(0, 0.52*s, 0), Vector3(0.26*s, 0.03*s, 0.07*s), Color("4a3a22"))          # 投币缝
+	for dx in [-0.18, 0.18]:
+		for dz in [-0.12, 0.12]:
+			make_cylinder(root, Vector3(dx*s, 0.06*s, dz*s), 0.05*s, 0.12*s, clay, clay_e, 8)         # 四蹄
+	root.set_meta("body", body)
+	root.set_meta("usable", true)
+	return root
+
+## 剪刀：两片交叉刀刃(X) + 两枚环柄 + 中心铆钉。
+static func make_scissors(parent: Node3D, at: Vector3, s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Scissors3D"
+	root.position = at
+	parent.add_child(root)
+	var steel := Color("b8bcc4"); var steel_e := Color("a8b0bc")
+	make_cylinder(root, Vector3(0, 0.035*s, 0), 0.24*s, 0.07*s, Color("3a2a16"), Color("120c05"))
+	var blades := Node3D.new(); blades.name = "Blades"; blades.position = Vector3(0, 0.42*s, 0); root.add_child(blades)
+	for sign in [-1.0, 1.0]:
+		var blade := make_box(blades, Vector3(sign*0.14*s, 0.20*s, 0), Vector3(0.07*s, 0.55*s, 0.06*s), steel, steel_e)
+		blade.rotation.z = deg_to_rad(sign * 16.0)
+		# 环柄：细扁圆柱近似（立起）
+		var ring := make_cylinder(blades, Vector3(-sign*0.13*s, -0.14*s, 0), 0.11*s, 0.05*s, Color("8a8f98"), Color("1a1c20"), 10)
+		ring.rotation.x = deg_to_rad(90.0)
+	make_sphere(blades, Vector3(0, 0, 0), 0.055*s, Color("d8b45a"), Color("2c2209"))  # 铆钉
+	root.set_meta("body", blades)
+	root.set_meta("usable", true)
+	return root
+
+## 沙漏：上下对顶双锥 + 细腰 + 上下木盖 + 三根立柱。
+static func make_hourglass(parent: Node3D, at: Vector3, s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Hourglass3D"
+	root.position = at
+	parent.add_child(root)
+	var sand := Color("d8b24a"); var sand_e := Color("d8ab2e")
+	var wood := Color("7a5a30"); var wood_e := Color("9a7038")
+	make_cylinder(root, Vector3(0, 0.035*s, 0), 0.26*s, 0.07*s, Color("3a2a16"), Color("120c05"))
+	# 上锥（尖朝下）+ 下锥（尖朝上），腰在 y≈0.42
+	var up := make_cone(root, Vector3(0, 0.62*s, 0), 0.24*s, 0.42*s, sand, sand_e, 12)
+	up.rotation.z = deg_to_rad(180.0)
+	make_cone(root, Vector3(0, 0.22*s, 0), 0.24*s, 0.42*s, sand, sand_e, 12)
+	make_cylinder(root, Vector3(0, 0.86*s, 0), 0.28*s, 0.06*s, wood, wood_e, 12)   # 上盖
+	make_cylinder(root, Vector3(0, 0.02*s, 0), 0.28*s, 0.06*s, wood, wood_e, 12)   # 下盖
+	for a in [0.0, 2.094, 4.189]:
+		make_cylinder(root, Vector3(cos(a)*0.22*s, 0.44*s, sin(a)*0.22*s), 0.025*s, 0.86*s, wood, wood_e, 6)  # 立柱
+	root.set_meta("body", root)
+	root.set_meta("usable", true)
+	return root
+
+## 搜牌镜：圆盘镜面(扁圆柱青色) + 铜框 + 斜接木柄 + 小底座。
+static func make_mirror(parent: Node3D, at: Vector3, s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Mirror3D"
+	root.position = at
+	parent.add_child(root)
+	var brass := Color("b4933f"); var brass_e := Color("b48f2c")
+	var glass := Color("9fd0d8"); var glass_e := Color("7fd0d8")
+	make_cylinder(root, Vector3(0, 0.035*s, 0), 0.24*s, 0.07*s, Color("3a2a16"), Color("120c05"))
+	var disc := Node3D.new(); disc.name = "Disc"; disc.position = Vector3(0, 0.52*s, 0); root.add_child(disc)
+	make_cylinder(disc, Vector3(0, 0, 0), 0.26*s, 0.05*s, brass, brass_e, 16).rotation.x = deg_to_rad(90.0)   # 铜框
+	make_cylinder(disc, Vector3(0, 0, 0.03*s), 0.20*s, 0.05*s, glass, glass_e, 16).rotation.x = deg_to_rad(90.0)  # 镜面
+	var handle := make_cylinder(root, Vector3(0, 0.20*s, 0.05*s), 0.045*s, 0.34*s, brass, brass_e, 8)
+	handle.rotation.x = deg_to_rad(18.0)
+	root.set_meta("body", disc)
 	root.set_meta("usable", true)
 	return root
 

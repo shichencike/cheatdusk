@@ -8,9 +8,16 @@ extends RefCounted
 ## v0.112：首领牌「归墟」恢复用户原机制＝不站场的 item 道具牌（kind=item），
 ## 打出走 use_item→use_death_card 指定目标攻击（伤害=1+本场造物死亡数）。
 ## （v0.110 曾短暂改成站场造物，被用户否决，勿再改回。）
-## 本目录只收录真正的"物件道具"，当前仅锤子。
+## 本目录只收录真正的"物件道具"。v0.118 起共 5 件：
+## 锤子(砸己方造物)、存钱罐(+4骨)、剪刀(删敌方一只上场造物)、
+## 沙漏(对手跳过整回合)、搜牌镜(从牌组搜一张入手)。
+## 名字/描述/图标/数值全原创或公共领域物件，不搬原作专名美术。
 
 const ID_HAMMER: String = "hammer"
+const ID_BANK: String = "bank"        # 存钱罐：+4 骨头
+const ID_SCISSORS: String = "scissors" # 剪刀：删敌方一只已上场造物
+const ID_HOURGLASS: String = "hourglass" # 沙漏：对手跳过下一整回合
+const ID_MIRROR: String = "mirror"     # 搜牌镜：从牌组搜一张入手
 
 ## usage:
 ##   "per_turn" —— 每回合恢复 max_uses 次（如锤子，每回合 1 次）
@@ -22,6 +29,18 @@ static func all() -> Array:
 		_item(ID_HAMMER, "锤子", "锤",
 			"砸毁我方一只造物以腾出格位、产骨或触发亡语。每回合限 1 次。",
 			"hammer", "res://data/art/hammer.webp", "b8943f", "per_turn", 1, ""),
+		_item(ID_BANK, "存钱罐", "骨",
+			"摔碎陶罐，立刻获得 4 点骨头。每场限 1 次。",
+			"tool", "", "d9cfa8", "once", 1, ""),
+		_item(ID_SCISSORS, "剪刀", "剪",
+			"剪断对手一只已上场造物，将其摧毁。每场限 1 次。",
+			"tool", "", "b8b8c0", "once", 1, ""),
+		_item(ID_HOURGLASS, "沙漏", "沙",
+			"翻转沙漏，对手下一回合既不部署也不攻击。每场限 1 次。",
+			"tool", "", "c8a24a", "once", 1, ""),
+		_item(ID_MIRROR, "搜牌镜", "镜",
+			"照见牌组，从中挑一张牌拿到手。每场限 1 次。",
+			"tool", "", "9fd0d8", "once", 1, ""),
 	]
 
 static func _item(id: String, name: String, short: String, desc: String, kind: String,

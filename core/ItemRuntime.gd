@@ -9,6 +9,8 @@ extends RefCounted
 ##   per_turn —— uses_left 每回合 reset_turn() 恢复到 max_uses；用一次扣一次。
 ##   passive  —— 不限次数（max_uses=-1），uses_left 恒为 -1，不计消耗；
 ##               携带与否由 Battle 初始化时按牌组/配置 grant 决定。
+##   once     —— 每场战斗限用 1 次，用完不随回合回满（v0.118 存钱罐/剪刀/沙漏/搜牌镜）。
+## reset_turn 只对 per_turn 回满；once/passive 跨回合保持。
 
 var _held: Dictionary = {}       # id -> {uses_left:int, used_total:int}
 var _order: Array = []           # 稳定的持有顺序（≤3 道具格）

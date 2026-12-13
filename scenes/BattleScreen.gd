@@ -15,6 +15,7 @@ const SigilArt := preload("res://core/SigilArt.gd")
 const CardFacePainter := preload("res://core/CardFacePainter.gd")
 const SigilBook := preload("res://core/SigilBook.gd")
 const CreatureCodex := preload("res://core/CreatureCodex.gd")
+const MirrorPicker := preload("res://core/MirrorPicker.gd")
 const SigilCatalog := preload("res://data/SigilCatalog.gd")
 const BoardCards3D := preload("res://core/BoardCards3D.gd")
 
@@ -68,7 +69,10 @@ var _sigil_book: Control = null   # 印记书浮层（打开时入树）
 var _codex: Control = null        # v0.86 造物图鉴浮层（打开时入树）
 var _item_slots: Array = []       # 纯 2D 回退：道具格屏幕矩形（点击用）
 var _item_slot_ids: Array = []    # 纯 2D 回退：与 _item_slots 一一对应的道具 id（ItemCatalog）
-var _hammer_hotspot: Rect2 = Rect2()   # v0.116：3D 实体锤子的屏幕投影点击热区
+var _hammer_hotspot: Rect2 = Rect2()   # v0.116：3D 实体锤子的屏幕投影点击热区（兼容镜像）
+var _item_hotspots: Dictionary = {}    # v0.118：id → 屏幕投影热区（5 件桌上道具）
+var _mirror_picker: Control = null     # v0.118 搜牌镜选牌浮层
+var _scissors_mode: bool = false       # v0.118 剪刀待选目标（点敌方上场造物）
 
 var _selected_hand: int = -1
 var _selected_sacrifice: Array = []
@@ -700,22 +704,26 @@ func _draw_right_panel() -> void:
 	var py := s.position.y + 10.0
 	var inner_w := s.size.x - 16.0
 	if _stage3d != null:
-		# 3D 模式：道具是桌上的实体锤子。此处只更新点击热区（投影锤子位置）+ 顶部小标签。
-		# 清空旧 CRT 道具格热区：3D 模式不再有电子屏，避免隐藏热区误吞点击。
+		# v0.118：3D 模式道具是桌上一排 5 件实体。更新投影热区 + 按本场持有设亮暗 + 顶栏小标签。
 		_item_slots = []
 		_item_slot_ids = []
-		_update_hammer_hotspot()
-		var can_use := battle.items.can_use(ItemCatalog.ID_HAMMER)
-		var lbl := "锤子 · 本回合可用" if can_use else "锤子 · 已用尽"
-		var lcol := C_GOLD if can_use else Color(C_PAPER_D, 0.7)
-		draw_string(font, Vector2(px, py + 4), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, lcol)
-		_stage3d.call("set_hammer_available", can_use)
-		# v0.117：可用态提示改为锤子脚下贴地柔光（不再用方框框住实物，避免网页热区感）。
-		if can_use and _hammer_hotspot.size.x > 0:
-			var base := Vector2(_hammer_hotspot.position.x + _hammer_hotspot.size.x * 0.5,
-				_hammer_hotspot.position.y + _hammer_hotspot.size.y * 0.88)
-			for i in range(3):
-				draw_circle(base, 24.0 - i * 7.0, Color(0.98, 0.78, 0.30, 0.11 - i * 0.025))
+		_update_item_hotspots()
+		var avail_ids: Array = []
+		for iid in battle.items.held_ids():
+			if battle.items.can_use(String(iid)):
+				avail_ids.append(String(iid))
+		_stage3d.call("set_items_available", avail_ids)
+		var usable_n: int = avail_ids.size()
+		draw_string(font, Vector2(px, py + 4),
+			"桌上道具 %d 件 · 可用 %d" % [battle.items.count(), usable_n],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_GOLD)
+		# 可用道具脚下贴地柔光（不用方框，避免网页热区感）。
+		for iid in avail_ids:
+			var hr: Rect2 = _item_hotspots.get(iid, Rect2())
+			if hr.size.x > 0:
+				var base := Vector2(hr.position.x + hr.size.x * 0.5, hr.position.y + hr.size.y * 0.88)
+				for i in range(3):
+					draw_circle(base, 22.0 - i * 6.5, Color(0.98, 0.78, 0.30, 0.11 - i * 0.025))
 	else:
 		# 纯 2D 回退：简化道具条（不画 CRT 大屏），点击走顶栏锤子按钮 / 这里的热区。
 		_draw_item_screen(Rect2(px, py, inner_w, s.size.y * 0.4), font)
@@ -1966,9 +1974,9 @@ func _hide_region_detail() -> void:
 		_detail_panel.queue_free()
 	_detail_panel = null
 
-## v0.116：把桌上 3D 实体锤子投影成屏幕点击热区（点它=进锤子模式）。
-## 复用 region_anchor("items") 的投影，锤子贴图立牌中心略高于锚点。
-func _update_hammer_hotspot() -> void:
+## v0.118：把桌上 5 件 3D 实体道具投影成屏幕点击热区（id → Rect2）。
+func _update_item_hotspots() -> void:
+	_item_hotspots = {}
 	if _stage3d == null:
 		_hammer_hotspot = Rect2()
 		return
@@ -1976,13 +1984,20 @@ func _update_hammer_hotspot() -> void:
 	if cam == null:
 		_hammer_hotspot = Rect2()
 		return
-	var w: Vector3 = _stage3d.call("hammer_world")
-	var center := cam.unproject_position(w + Vector3(0, 0.5, 0))
-	var sx := cam.unproject_position(w + Vector3(0.6, 0.5, 0)).x - center.x
-	var sy := cam.unproject_position(w + Vector3(0, 1.2, 0)).y - center.y
-	var hw := maxf(absf(sx), 34.0)
-	var hh := maxf(absf(sy), 46.0)
-	_hammer_hotspot = Rect2(center.x - hw, center.y - hh, hw * 2.0, hh * 2.0)
+	for iid in ItemCatalog.ids():
+		var w: Vector3 = _stage3d.call("item_world", iid)
+		var center := cam.unproject_position(w + Vector3(0, 0.45, 0))
+		var sx := cam.unproject_position(w + Vector3(0.4, 0.45, 0)).x - center.x
+		var sy := cam.unproject_position(w + Vector3(0, 1.1, 0)).y - center.y
+		var hw := maxf(absf(sx), 24.0)
+		var hh := maxf(absf(sy), 34.0)
+		_item_hotspots[iid] = Rect2(center.x - hw, center.y - hh, hw * 2.0, hh * 2.0)
+	# 兼容镜像：锤子热区给旧代码/测试用
+	_hammer_hotspot = _item_hotspots.get(ItemCatalog.ID_HAMMER, Rect2())
+
+## v0.116 兼容：旧调用点仍可触发锤子热区更新。
+func _update_hammer_hotspot() -> void:
+	_update_item_hotspots()
 
 ## 区域世界锚点 → 屏幕矩形（用相机投影，单一真源 BattleStage3D）。
 func _region_screen_rect(id: String) -> Rect2:
@@ -2229,14 +2244,27 @@ func _gui_input(event: InputEvent) -> void:
 	if _over or _replaying or battle == null:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		# v0.116：3D 模式点桌上实体锤子（投影热区）→ 进锤子模式 + 挥锤演出
-		if _stage3d != null and _hammer_hotspot.size.x > 0 and _hammer_hotspot.has_point(event.position):
-			if battle.items.can_use(ItemCatalog.ID_HAMMER) and not battle.hammer_used_this_turn:
-				_on_hammer()
-				if _hammer_mode and _stage3d != null:
-					_stage3d.call("hammer_tap")
-			return
-		# 纯 2D 回退：右侧道具格点击，按 ItemCatalog id 派发（3D 模式走 _hammer_hotspot）
+		# v0.118：3D 模式点桌上任一实体道具（投影热区）→ 统一派发
+		if _stage3d != null:
+			for iid in _item_hotspots.keys():
+				var hr: Rect2 = _item_hotspots[iid]
+				if hr.size.x > 0 and hr.has_point(event.position):
+					_dispatch_item(String(iid))
+					return
+		# v0.118：剪刀待选目标时，点敌方上场造物(row1) → 剪断
+		if _scissors_mode and _stage3d != null:
+			for col in range(4):
+				var er := _slot_rect(1, col)
+				var ec: Creature = battle.enemy_lanes[col]
+				if er.has_point(event.position) and ec != null and not ec.dead:
+					var ok := battle.use_world_item(ItemCatalog.ID_SCISSORS, ec.eid)
+					_set_hint("剪断了 %s" % ec.name if ok else "剪刀无法使用")
+					if ok:
+						_stage3d.call("play_item_fx", ItemCatalog.ID_SCISSORS)
+					_scissors_mode = false
+					queue_redraw()
+					return
+		# 纯 2D 回退：右侧道具格点击，按 ItemCatalog id 派发（3D 模式走热区）
 		if _stage3d == null:
 			for i in range(_item_slots.size()):
 				var ir: Rect2 = _item_slots[i]
@@ -2244,10 +2272,7 @@ func _gui_input(event: InputEvent) -> void:
 					var iid := ""
 					if i < _item_slot_ids.size():
 						iid = String(_item_slot_ids[i])
-					if iid == ItemCatalog.ID_HAMMER:
-						_on_hammer()
-					else:
-						_set_hint("本场未携带该道具")
+					_dispatch_item(iid)
 					return
 		# v0.98：能量屏一屏三用——点它循环 能量→天气→蜡烛
 		if _energy_screen_rect.size.x > 0.0 and _energy_screen_rect.has_point(event.position):
@@ -2507,6 +2532,74 @@ func _finish_replay() -> void:
 		_show_banner("胜利！" if res == "win" else "战败…")
 		battle_over.emit(res)
 	queue_redraw()
+
+## v0.118：点桌上道具的统一派发。锤子=进砸毁模式；存钱罐/沙漏=即时；剪刀=待选敌目标；搜牌镜=弹窗。
+func _dispatch_item(iid: String) -> void:
+	if _over or _replaying or battle == null:
+		return
+	if not battle.items.has(iid):
+		_set_hint("本场未携带该道具")
+		return
+	if not battle.items.can_use(iid):
+		_set_hint("%s 已用尽" % ItemCatalog.display_name(iid))
+		return
+	match iid:
+		ItemCatalog.ID_HAMMER:
+			if not battle.hammer_used_this_turn:
+				_on_hammer()
+				if _hammer_mode and _stage3d != null:
+					_stage3d.call("hammer_tap")
+			else:
+				_set_hint("本回合锤子已用过")
+		ItemCatalog.ID_BANK:
+			if battle.use_world_item(iid):
+				_set_hint("摔碎存钱罐，+4 骨头")
+				if _stage3d != null:
+					_stage3d.call("play_item_fx", iid)
+				_sfx("turn_bell", 0.6)
+		ItemCatalog.ID_HOURGLASS:
+			if battle.use_world_item(iid):
+				_set_hint("翻转沙漏 —— 对手下一回合跳过")
+				if _stage3d != null:
+					_stage3d.call("play_item_fx", iid)
+		ItemCatalog.ID_SCISSORS:
+			_scissors_mode = not _scissors_mode
+			_hammer_mode = false
+			_set_hint("点对手一只上场造物剪断（再点道具取消）" if _scissors_mode else "已取消剪刀")
+		ItemCatalog.ID_MIRROR:
+			_open_mirror_picker()
+		_:
+			_set_hint("该道具暂不可用")
+	queue_redraw()
+
+## 搜牌镜：弹出选牌浮层，选一张加入手牌。
+func _open_mirror_picker() -> void:
+	_close_mirror_picker()
+	var entries := battle.mirror_deck_entries()
+	if entries.is_empty():
+		_set_hint("牌组已空，无从搜起")
+		return
+	_mirror_picker = MirrorPicker.new(_theme_font())
+	add_child(_mirror_picker)
+	_mirror_picker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mirror_picker.size = size
+	_mirror_picker.call("configure", entries, _theme_font(),
+		Callable(self, "_on_mirror_pick"), Callable(self, "_close_mirror_picker"))
+
+func _on_mirror_pick(index: int) -> void:
+	var ok := battle.use_world_item(ItemCatalog.ID_MIRROR, index)
+	_close_mirror_picker()
+	if ok:
+		_set_hint("搜牌镜：从牌组取回一张")
+		if _stage3d != null:
+			_stage3d.call("play_item_fx", ItemCatalog.ID_MIRROR)
+	_refresh_all()
+	queue_redraw()
+
+func _close_mirror_picker() -> void:
+	if _mirror_picker != null and is_instance_valid(_mirror_picker):
+		_mirror_picker.queue_free()
+	_mirror_picker = null
 
 func _on_hammer() -> void:
 	if _over or _replaying or battle == null:

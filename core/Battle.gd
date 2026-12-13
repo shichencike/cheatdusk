@@ -47,6 +47,8 @@ var boss_phase: int = 0
 var player_candles: int = 2
 var difficulty: String = "normal"
 var mirror_active: bool = false
+## v0.118 沙漏：对手下一整回合跳过（不部署、不攻击），在 resolve_turn 消费后清除。
+var enemy_skip_turn: bool = false
 var hammer_used_this_turn: bool = false   # 兼容旧字段：语义 = not items.can_use("hammer")
 var hammer_enabled: bool = false
 var items: ItemRuntime = ItemRuntime.new()   # v0.97 统一道具持有/次数管理
@@ -878,9 +880,16 @@ func resolve_turn() -> void:
 		_finish_resolution()
 		return
 	_set_phase(PHASE_ENEMY_DEPLOY)
-	deploy_enemy_queue(1)   # v0.87：原作每回合仅 1 张预备→上场
-	_set_phase(PHASE_ENEMY_ATTACK)
-	enemy_attack()
+	# v0.118 沙漏：对手跳过整回合——不部署、不攻击，仅记录跳过并清标志。
+	if enemy_skip_turn:
+		_log(1, "沙漏生效：对手跳过本回合（不部署不攻击）", {})
+		_event("enemy_skip_turn", {})
+		_record_step("enemySkip", _board_snapshot(), {})
+		enemy_skip_turn = false
+	else:
+		deploy_enemy_queue(1)   # v0.87：原作每回合仅 1 张预备→上场
+		_set_phase(PHASE_ENEMY_ATTACK)
+		enemy_attack()
 	if over:
 		_finish_resolution()
 		return
@@ -1118,6 +1127,51 @@ func use_death_card(target_eid: String) -> void:
 	if target != null:
 		damage_creature(target, dmg, "targeted")
 
+# ---- v0.118 物件道具统一派发 ----
+## UI 点桌上实体道具 → 调本入口。arg 语义按 id 不同：
+##   bank/hourglass：忽略；scissors：目标 eid；mirror：牌组下标 int。
+## 统一在这里 consume 次数（各效果方法只管效果，便于 headless 单测）。
+## 返回是否成功（次数不足/目标非法/牌组越界均失败且不扣次数）。
+func use_world_item(id: String, arg: Variant = null) -> bool:
+	if not items.has(id) or not items.can_use(id):
+		return false
+	match id:
+		ItemCatalog.ID_BANK:
+			items.consume(id)
+			resources.grant("bone", 4)
+			_log(1, "存钱罐：摔碎陶罐 +4 骨头", {"bone": resources.bone})
+			_event("item_bank", {"bone": 4})
+		ItemCatalog.ID_SCISSORS:
+			var target := find_creature(String(arg))
+			if target == null or target.side != "enemy" or target.dead:
+				return false   # 非法目标不扣次数
+			items.consume(id)
+			_log(1, "剪刀：剪断敌方 %s" % target.name, {"eid": target.eid})
+			kill_creature(target, "scissors")
+			_event("item_scissors", {"eid": target.eid, "name": target.name})
+		ItemCatalog.ID_HOURGLASS:
+			items.consume(id)
+			enemy_skip_turn = true
+			_log(1, "沙漏：对手下一整回合跳过", {})
+			_event("item_hourglass", {})
+		ItemCatalog.ID_MIRROR:
+			var idx := int(arg)
+			if idx < 0 or idx >= main_deck.size():
+				return false   # 越界不扣次数
+			items.consume(id)
+			var entry := _normalize(main_deck[idx])
+			main_deck.remove_at(idx)
+			hand.append(entry)
+			_log(1, "搜牌镜：从牌组取回 %s" % String(entry.get("id", "")), {"id": entry.get("id", "")})
+			_event("item_mirror", {"id": entry.get("id", "")})
+		_:
+			return false
+	return true
+
+## 搜牌镜用：牌组当前可搜的牌（去重前的原始条目，UI 展示卡名/攻血/印记）。
+func mirror_deck_entries() -> Array:
+	return main_deck.duplicate(true)
+
 # ---- Boss ----
 func _grow_war_creature() -> void:
 	var best: Creature = null
@@ -1212,4 +1266,5 @@ func snapshot() -> Dictionary:
 		"burnedThisBattle": burned_this_battle.duplicate(),
 		"over": over, "result": result, "boss": boss.get("id", ""),
 		"bossCandles": boss_candles, "bossPhase": boss_phase,
-		"mirrorActive": mirror_active, "hookTrace": hook_trace.slice(-80)}
+		"mirrorActive": mirror_active, "enemySkipTurn": enemy_skip_turn,
+		"hookTrace": hook_trace.slice(-80)}
