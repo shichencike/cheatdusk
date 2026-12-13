@@ -76,3 +76,25 @@ return {"id": String(x), "sigils": null, "attack": null, "health": null, "uid": 
   + `GameState._ready()` 的 `Battle.configure_registry(sigil_registry)` 一步触发），
   非本次引入；`_exit_tree()` 解引用后彻底消失。
 - 新卡图为程序化原创线描，权利干净，见 `data/cards/SOURCES.md` v0.131 条目。
+
+## 六、v0.131 复核审计（用户质疑「确定修完了？」后的二次彻查）
+
+不靠记忆、按引擎行为重新穷举全仓 `.get()` 强转点位，结论如下：
+
+| 类别 | 点位 | 判定 |
+|---|---|---|
+| 已触发同类 bug | `Battle._normalize` 的 `uid`→`Creature` | #1 已修（唯一真 bug） |
+| `Object.get()` 读类型化属性 | `BattleScreen:770/1946` 的 `side_deck`（`String` 默认 `""`）、`SigilBook:54/66/108/109` 读 `SigilDef.id/name/category/desc`（均 `String` 默认 `""`） | 安全：`Object.get` 取的是属性值，非 null；且 GDScript 的 `Object.get` 只接受单参，无法套用字典默认值误区 |
+| Dictionary 无默认值强转 | `NodeScreen:858/962` 的 `bool(r.get("ok"))` | **同模式隐患**：`grant_blueprint_item` 当前所有返回分支都带 `ok`，不会触发；但补 `false` 默认值零成本，已加固 |
+| null 节点占位 | `BoardCards3D:52` 的 `{top:null, side:null, shadow:null}` | 安全：全部走 `!= null` / `is_instance_valid` 判断，不强转 |
+| 显式 null 模板字段 | `CardCatalog:100` 的 `runtimeCost:null` | 安全：`Creature`/`CardInstance` 均先取 `Variant` 再判 null 回退 `{}`，消费点 `.get(k, default)` 带默认值 |
+| tools/ 里的裸强转 | 各测试读自己构造的字典 | 安全：键由测试自身保证存在，非生产路径 |
+
+**本次改动：**
+1. `scenes/NodeScreen.gd` 两处 `bool(r.get("ok"))` → `bool(r.get("ok", false))`（消除同模式隐患，非已触发 bug）。
+2. `tools/test_legacy_null.gd` 增设「源码不变量」5 条断言（20→25）：
+   `Creature.uid/is_deathcard` 的 `*_v != null` 回退不可退化、`NodeScreen` 不得出现裸 `bool(r.get("ok"))` 且必须带 `false` 默认值、`_normalize` 的 `uid:null` 契约保持。**任何一处被改回旧写法，测试立刻 FAIL**，把「修完了」从口头承诺变成机器守护。
+
+**复核验证：** 全套 64 套 headless 仍零 FAIL / 零 SCRIPT ERROR / 零堆损坏 / 退出码全 0；`test_legacy_null` 25/0。
+
+**诚实结论：** 历史遗留中真正会在游戏里触发的 `String(null)`/`bool(null)` bug 只有 `uid` 一处，v0.131 已修且封口；其余为安全的类型化属性读取或防御性加固。至此该类问题在源码层面已清零并有回归守护。

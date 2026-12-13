@@ -855,7 +855,8 @@ func _do_packrat_entity(iid: String, card_node: Control) -> void:
 		var ctw := create_tween()
 		ctw.tween_property(card_node, "modulate:a", 0.0, 0.4)
 	# 顶部结果浮字 + 返回地图按钮
-	var ok: bool = bool(r.get("ok"))
+	# v0.131：Godot 4 下 bool(null) 抛错；r 虽恒带 ok，补默认值杜绝同类 null 强断
+	var ok: bool = bool(r.get("ok", false))
 	var color_hex := String(r.get("color", "b8943f"))
 	var result_text := ""
 	var result_color := Color("d0603a")
@@ -959,7 +960,7 @@ func _blueprint_to_furnace(iid: String, nm: String) -> void:
 	swatch.color = Color(color_hex)
 	swatch.custom_minimum_size = Vector2(56, 56)
 	_panel.add_child(swatch)
-	if bool(r.get("ok")):
+	if bool(r.get("ok", false)):
 		_say("【%s】从火里浮出，落入背包。" % nm)
 		if _fx != null:
 			_fx.call("pulse", self, "flameBurst")
