@@ -39,6 +39,11 @@ var result: String = ""      # win | lose
 ## v0.127 本场玩家侧打上天平的溢出伤害累计（push_scale("player", dmg) 的 amount 之和）。
 ## 胜利时由 MapScreen 结晶成筹码入账；失败不入账。敌人侧的伤害不计入。
 var chips_earned: int = 0
+## v0.129 黄昏赌局「二缄」：每回合玩家从第二张能量牌起费用 +1。计数器按回合重置。
+var second_card_tax: int = 0
+var _cards_played_this_turn: int = 0
+## v0.129 黄昏赌局「终局加注」：首领战开场召一层镜像。
+var final_mirror: int = 0
 
 var main_deck: Array = []    # 单一牌组抽弃循环（v0.65）：cardId 数组
 var discard: Array = []
@@ -117,6 +122,9 @@ func _init(opts: Dictionary = {}) -> void:
 	if energy_cap_delta != 0:
 		resources.energy_cap = maxi(1, resources.energy_cap + energy_cap_delta)
 		resources.energy = mini(resources.energy, resources.energy_cap)
+	# v0.129 加注：二缄（第二张牌费用+1）+ 终局加注（首领战镜像）。
+	second_card_tax = maxi(0, int(opts.get("second_card_tax", 0)))
+	final_mirror = maxi(0, int(opts.get("final_mirror", 0)))
 	_assemble_items(opts)
 
 ## v0.97：按本场配置装配道具持有（统一由 ItemRuntime 管理）。
@@ -409,6 +417,15 @@ func play_card(hand_index: int, lane_index: int, side: String = "player", sacrif
 	var cost: Dictionary = card.get("cost", {}) if card.get("cost", null) != null else {}
 	var need := int(cost.get("amount", 0))
 	var res := String(cost.get("resource", ""))
+	# v0.129 黄昏赌局「二缄」：玩家每回合第二张起，能量牌费用 +1（血/骨/燃料不受影响）。
+	var tax := 0
+	if side == "player" and second_card_tax > 0 and _cards_played_this_turn >= 1 and res == "energy" and need > 0:
+		tax = second_card_tax
+	if tax > 0:
+		var taxed := cost.duplicate()
+		taxed["amount"] = need + tax
+		cost = taxed
+		need += tax
 	var lanes := lane(side)
 	if lane_index < 0 or lane_index >= LANES or lanes[lane_index] != null:
 		lane_index = empty_lane(side)
@@ -455,6 +472,8 @@ func play_card(hand_index: int, lane_index: int, side: String = "player", sacrif
 	_run_hooks(creature, SigilDef.HOOK_PLAY)
 	_event("creature_play", {"eid": creature.eid, "lane": lane_index, "side": side})
 	_trigger_opposing_sentry(creature, lane_index)   # v0.92 哨兵：对位落位打 1 伤
+	if side == "player":
+		_cards_played_this_turn += 1
 	return true
 
 ## v0.86 原作规则：普通造物献祭 = 1 血，带三血献祭印记 = 3 血——与攻击/生命完全无关。
@@ -848,12 +867,17 @@ func setup_first_turn() -> void:
 	deploy_enemy_queue(1)
 	refill_enemy_queue(1)
 	turn = 1
+	_cards_played_this_turn = 0
+	# v0.129 终局加注：首领开场召一层镜像（玩家尚未出牌时用默认强度）。
+	if final_mirror > 0 and not boss.is_empty():
+		activate_mirror()
 	_event("turn_start", {"turn": 1})
 	draw_to_target()   # v0.69：首回合起手抽满 5 张（单一牌组，不再二选一）
 	_event("render_board", {})
 
 func start_turn() -> void:
 	turn += 1
+	_cards_played_this_turn = 0
 	items.reset_turn()
 	hammer_used_this_turn = not items.can_use(ItemCatalog.ID_HAMMER)
 	resources.start_turn()
@@ -1208,20 +1232,21 @@ func activate_mirror() -> void:
 	for c in player_lanes:
 		if c != null and not c.dead:
 			pc.append(c)
-	if pc.is_empty():
-		return
-	var atk := 0
-	var hp := 0
-	for c in pc:
-		atk += (c as Creature).total_attack()
-		hp += (c as Creature).health
-	atk = roundi(float(atk) / pc.size())
-	hp = roundi(float(hp) / pc.size())
+	var atk := 2
+	var hp := 2   # v0.129 开场召镜像时玩家尚未出牌：给一组基线数值，保证镜像可见。
 	var all_sigils: Array = []
-	for c in pc:
-		for s in (c as Creature).sigils:
-			if not all_sigils.has(s):
-				all_sigils.append(s)
+	if not pc.is_empty():
+		atk = 0
+		hp = 0
+		for c in pc:
+			atk += (c as Creature).total_attack()
+			hp += (c as Creature).health
+		atk = maxi(1, roundi(float(atk) / pc.size()))
+		hp = maxi(1, roundi(float(hp) / pc.size()))
+		for c in pc:
+			for s in (c as Creature).sigils:
+				if not all_sigils.has(s):
+					all_sigils.append(s)
 	var registry := _sigil_registry()
 	for i in range(LANES):
 		var m := Creature.new("larva", "enemy")

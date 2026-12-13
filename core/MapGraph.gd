@@ -42,8 +42,15 @@ const NODE_TYPES: Array[String] = [
 
 ## 生成一张骑士章地图（移植已验证的 genLayout）：10 层，33 节点，分叉≥2，
 ## boss 前一层汇合到唯一 boss。坐标是 1000×620 纸内的百分比，格式同 layout。
-static func gen_layout(prefix: String, boss_type: String, seed: int) -> Array:
+## extra_nodes>0（黄昏赌局「长夜」）：把额外节点摊到中间层，路更长；默认 0 保持 33 节点原样。
+static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes: int = 0) -> Array:
 	var rows := [1, 4, 4, 4, 4, 4, 4, 4, 3, 1]
+	if extra_nodes > 0:
+		var mid := rows.size() - 2   # 不碰首尾（起点 1 / boss 前一层 3 / boss 1）
+		var per := extra_nodes / maxi(1, mid - 1)
+		var rem := extra_nodes % maxi(1, mid - 1)
+		for li in range(1, mid):
+			rows[li] += per + (1 if li <= rem else 0)
 	var y_bot := 88.0
 	var y_top := 15.0
 	var layout: Array = []
@@ -101,11 +108,11 @@ static func gen_layout(prefix: String, boss_type: String, seed: int) -> Array:
 	return layout
 
 ## 第一章（瘟疫骑士·雾沼）章节数据，打磨期唯一接线章。
-static func chapter_one() -> Dictionary:
+static func chapter_one(extra_nodes: int = 0) -> Dictionary:
 	return {
 		"id": "ch_plague", "name": "第一章 · 雾沼",
 		"subtitle": "瘟疫骑士在腐水里游荡", "boss": "plague", "theme": "plague",
-		"layout": gen_layout("a", "plague", 3),
+		"layout": gen_layout("a", "plague", 3, extra_nodes),
 	}
 
 var chapters: Array = []          # 章节数据，由内容阶段注入（每章含 id/layout/boss）

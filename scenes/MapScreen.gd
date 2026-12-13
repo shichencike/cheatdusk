@@ -31,7 +31,9 @@ var _use_3d_map: bool = true         # 一键回退：false 走纯 2D 地图
 const Stage3DUtil := preload("res://core/Stage3DUtil.gd")
 
 func _ready() -> void:
-	_chapter = MapGraph.chapter_one()
+	# v0.129 黄昏赌局「长夜」：加注额外节点摊进第一章地图；默认 0 保持原 33 节点。
+	var extra_nodes := maxi(0, int(GameState.effect("map_extra_nodes", 0)))
+	_chapter = MapGraph.chapter_one(extra_nodes)
 	# 权威尺寸取 viewport（Web 下 canvas_items/expand 固定 1280×720，多端一致）
 	size = get_viewport_rect().size
 	_build_top()
@@ -511,6 +513,9 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 			player_deck.append(DeathCardWear.battle_entry(ci, "d%d" % i))
 	var enemy_deck := _enemy_deck_for(node_type, is_boss)
 	var boss_id := "plague" if is_boss else ""
+	# v0.129 虚妄蜡烛：首领战开场清空耐久（设计文档 8.11）。
+	if is_boss:
+		GameState.clear_illusion_for_boss()
 	# v0.71 黄昏的赌局：战斗内加注效果（叠加在难度三档之上）。
 	var initial_scale := int(GameState.effect("initial_scale", 0))
 	# v0.109：战斗内蜡烛显示＝本局当前剩余（原作蜡烛是跨战斗的命，非每场满血）
@@ -518,6 +523,8 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 	var hand_size := int(GameState.effect("hand_size", 5))
 	var start_bone := int(GameState.effect("start_bone", 0))
 	var energy_cap_delta := int(GameState.effect("energy_cap_delta", 0))
+	var second_card_tax := int(GameState.effect("second_card_tax", 0))
+	var final_mirror := int(GameState.effect("final_mirror", 0))
 	var opts := {
 		"main_deck": player_deck, "enemy_deck": enemy_deck,
 		# v0.88 地图级天气：普通战与首领战走同一入口，共用本图天气（不再每场随机）。
@@ -526,6 +533,8 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 		"scale": initial_scale, "player_candles": candles,
 		"hand_target": maxi(1, hand_size), "start_bone": start_bone,
 		"energy_cap_delta": energy_cap_delta,
+		# v0.129 加注：二缄（第二张能量牌费用+1）+ 终局加注（首领战镜像）。
+		"second_card_tax": second_card_tax, "final_mirror": final_mirror,
 		# v0.124 消耗品：从本局持久背包装配（锤子仍走 hammer_enabled，常驻）。
 		"item_ids": GameState.item_ids(),
 	}
@@ -610,12 +619,17 @@ func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
 			_toast("战斗胜利！")
 		return
 	# ---- v0.109 战败：原作规则＝熄一烛，全烛熄灭才是本局 game over ----
+	# v0.129 虚妄蜡烛：有耐久时先由它挡下一次熄烛（本次判负但真烛不灭）。
+	var illusion_before := GameState.illusion_candles
 	var left := GameState.lose_candle()
 	_save_progress(_map.current_id)
 	if left > 0:
 		# 单场战败只熄烛，回地图可重挑战——绝不播铭刻仪式（铁律，见设计档案 §3）
 		_refresh()
-		_toast("战败——熄灭一烛，剩余 %d 支，可重新挑战" % left)
+		if illusion_before > 0 and GameState.illusion_candles < illusion_before:
+			_toast("虚妄蜡烛替你挡下一灭——真烛未熄（虚妄余 %d）" % GameState.illusion_candles)
+		else:
+			_toast("战败——熄灭一烛，剩余 %d 支，可重新挑战" % left)
 		return
 	# 全烛熄灭 → 本局终结 → 死亡铭刻仪式（每局最多一次）
 	_start_death_ritual()
@@ -678,6 +692,7 @@ func _on_node_screen_done() -> void:
 
 func _on_boss_cleared() -> void:
 	# 铁律：只打磨第 1 章——击败瘟疫骑士即通关结算，回主菜单，不翻页。
+	GameState.restore_illusion()   # v0.129 打赢首领后虚妄蜡烛回满
 	MetaStore.unlock_new_game()
 	# v0.71 黄昏的赌局：本局筹码达标则升级并解锁新条款/日志（跟随通关）。
 	var wager_level_up := false
@@ -743,6 +758,7 @@ func _save_progress(node_id: String) -> void:
 		"node_id": node_id,
 		"map": _map.serialize(),
 		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
+		"illusion_candles": GameState.illusion_candles,  # v0.129 虚妄蜡烛耐久随档往返
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
 		"run_items": GameState.items_save_data(),  # v0.124 消耗品背包随档往返
 		"run_chips": GameState.chips(),  # v0.127 筹码随档往返
@@ -768,6 +784,9 @@ func _restore_progress() -> void:
 	# v0.109 恢复本局剩余蜡烛（旧档无此字段时保持默认，不覆盖）
 	if st.has("run_candles"):
 		GameState.run_candles = maxi(0, int(st.get("run_candles", 2)))
+	# v0.129 恢复虚妄蜡烛耐久（旧档无此字段保持默认 0）
+	if st.has("illusion_candles"):
+		GameState.illusion_candles = maxi(0, int(st.get("illusion_candles", 0)))
 	# v0.88：恢复本图天气，读档不换天
 	var weather_data: Variant = st.get("map_weather", null)
 	if typeof(weather_data) == TYPE_DICTIONARY and not (weather_data as Dictionary).is_empty():

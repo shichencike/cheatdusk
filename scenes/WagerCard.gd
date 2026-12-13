@@ -130,10 +130,13 @@ func _draw() -> void:
 	draw_string(f, Vector2(name_rect.position.x + 6, name_rect.position.y + 21), card_name,
 		HORIZONTAL_ALIGNMENT_CENTER, -1, VT.F_BODY, VT.PARCH)
 
-	# 效果标签（缩略）
+	# 效果标签（缩略）——暗木底小条上浅字，避免直接叠在木纹上看不清
 	var fs = VT.font(VT.F_SMALL)
-	draw_string(fs, Vector2(r.position.x + 10, name_rect.end.y + 20), tag,
-		HORIZONTAL_ALIGNMENT_CENTER, CARD_W - 20, VT.F_SMALL, VT.TEXT_DIM)
+	var tag_rect := Rect2(r.position.x + 8, name_rect.end.y + 6, CARD_W - 16, 24)
+	draw_rect(tag_rect, Color(VT.WOOD.r, VT.WOOD.g, VT.WOOD.b, 0.82))
+	draw_rect(tag_rect, Color(VT.GOLD_DIM.r, VT.GOLD_DIM.g, VT.GOLD_DIM.b, 0.5), false, 1.0)
+	draw_string(fs, Vector2(tag_rect.position.x + 4, tag_rect.position.y + 17), tag,
+		HORIZONTAL_ALIGNMENT_CENTER, tag_rect.size.x - 8, VT.F_SMALL, VT.PARCH)
 
 	# 筹码角标：左上圆形金章
 	var badge := Vector2(r.position.x + 20, r.position.y + 20)

@@ -220,6 +220,11 @@ func _on_card_hover_end(card_id: String) -> void:
 	_hide_timer.timeout.connect(func(): _info_layer.visible = false)
 
 func _refresh() -> void:
+	# 同步每张契约牌的选中态（程序化 select()/读档后也保持一致，不只在点击时更新）
+	for id in _cards.keys():
+		var c: Control = _cards[id] as Control
+		if c != null and c.has_method("set_selected"):
+			c.call("set_selected", _wager.selected.has(id))
 	var cost := _wager.total_cost()
 	var target := _wager.target()
 	_cost_label.text = "本局筹码  %d / %d" % [cost, target]

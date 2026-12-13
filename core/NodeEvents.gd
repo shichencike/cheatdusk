@@ -299,11 +299,24 @@ func grant_blueprint_item(item_id: String, items_api: Node = null) -> Dictionary
 	}
 
 func _pick_reward_id(side: String) -> String:
+	# v0.129 薄赏：奖励降档——王牌换成流派普通造物（纹 fire/焚炉铸卡/事件奖励同走此口）。
+	if int(_run_effect("reward_tier_down", 0)) > 0:
+		return _downgrade_ace(side)
 	match side:
 		"fuel": return "fuel_rare"
 		"skeleton": return "skeleton_rare"
 		"bee": return "bee_rare"
 		_: return "skeleton_rare"
+
+## 从 autoload GameState 读加注效果（供铸卡/事件等无显式 api 注入的路径）；缺省回退默认值。
+func _run_effect(key: String, default_value: Variant) -> Variant:
+	var ml := Engine.get_main_loop()
+	var gs: Node = null
+	if ml != null:
+		gs = (ml as SceneTree).root.get_node_or_null("GameState")
+	if gs != null and gs.has_method("effect"):
+		return gs.call("effect", key, default_value)
+	return default_value
 
 func _log(level: String, message: String) -> void:
 	if _logger != null:
@@ -326,6 +339,8 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 	var balance := 0
 	if chips_api != null and chips_api.has_method("chips"):
 		balance = int(chips_api.call("chips"))
+	# v0.129 重税道：货价按加注比例上调（进门费不跟着涨），写进 offer.price 供展示与结算共用。
+	var markup := _shop_markup(chips_api)
 	var offers: Array = []
 	# 道具区：从 4 件消耗品里随机抽 2 件（v0.128：不再全摆，两个随机）
 	var item_pool: Array = ItemCatalog.consumable_ids()
@@ -339,7 +354,7 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 		var def := ItemCatalog.by_id(iid)
 		if def.is_empty():
 			continue
-		var price := int(SHOP_ITEM_PRICES.get(iid, 5))
+		var price := _marked_price(int(SHOP_ITEM_PRICES.get(iid, 5)), markup)
 		offers.append({
 			"kind": "item", "id": iid,
 			"name": String(def.get("name", iid)), "short": String(def.get("short", "")),
@@ -349,7 +364,12 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 		})
 	# 卡牌区：流派王牌（必在）+ 3 张稀有卡（洗牌取 3）
 	var ace_id := _pick_reward_id(side)
-	offers.append(_card_offer(ace_id, 8, balance, "ace"))
+	var ace_sub := "ace"
+	# v0.129 薄赏：奖励降档——本流派王牌换成普通卡（"薄赏"= 赏你一张平平无奇的牌）。
+	if int(_effect(chips_api, "reward_tier_down", 0)) > 0:
+		ace_id = _downgrade_ace(side)
+		ace_sub = "card"
+	offers.append(_card_offer(ace_id, 8, balance, ace_sub, markup))
 	var pool := SHOP_CARD_POOL.duplicate()
 	# 用注入 rng 洗牌（确定性）
 	for i in range(pool.size() - 1, 0, -1):
@@ -358,21 +378,42 @@ func shop_offers(side: String = "", chips_api: Node = null) -> Array:
 		pool[i] = pool[j]
 		pool[j] = tmp
 	for cid in pool:
-		offers.append(_card_offer(cid, int(SHOP_CARD_PRICES.get(cid, 8)), balance, "card"))
+		offers.append(_card_offer(cid, int(SHOP_CARD_PRICES.get(cid, 8)), balance, "card", markup))
 	return offers
 
-func _card_offer(card_id: String, price: int, balance: int, sub_kind: String) -> Dictionary:
+## v0.129 加注效果读取：effects_api 为 GameState（有 effect 方法），可空。
+func _effect(effects_api: Node, key: String, default_value: Variant) -> Variant:
+	if effects_api != null and effects_api.has_method("effect"):
+		return effects_api.call("effect", key, default_value)
+	return default_value
+
+func _shop_markup(chips_api: Node) -> float:
+	return clampf(float(_effect(chips_api, "merchant_markup", 0.0)), 0.0, 2.0)
+
+func _marked_price(base: int, markup: float) -> int:
+	return maxi(1, int(roundf(float(base) * (1.0 + markup))))
+
+## 薄赏：王牌降级为同流派普通造物（不造新卡 id，取流派基础副牌）。
+func _downgrade_ace(side: String) -> String:
+	match side:
+		"fuel": return "wolf"
+		"skeleton": return "rat"
+		"bee": return "moth"
+		_: return "rat"
+
+func _card_offer(card_id: String, price: int, balance: int, sub_kind: String, markup: float = 0.0) -> Dictionary:
 	var tpl := CardCatalog.by_id(card_id)
 	# 王牌 id（如 skeleton_rare）不在 CardCatalog，走 card_display_name 得中文名。
 	var nm := card_display_name(CardInstance.new(card_id))
 	var desc := String(tpl.get("desc", ""))
 	if desc == "":
 		desc = "流派的王牌造物，值得为它花一把筹码。"
+	var final_price := _marked_price(price, markup)
 	return {
 		"kind": "card", "sub": sub_kind, "id": card_id,
 		"name": nm, "short": nm.substr(0, 1),
-		"desc": desc, 		"color": "b8943f",
-		"price": price, "affordable": balance >= price + SHOP_ENTRY_FEE,
+		"desc": desc, "color": "b8943f",
+		"price": final_price, "affordable": balance >= final_price + SHOP_ENTRY_FEE,
 		"owned": false,
 	}
 

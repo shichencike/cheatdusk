@@ -12,6 +12,10 @@ var chapter_index: int = 0
 ## v0.109 本局剩余蜡烛（跨战斗持久）：每场战败熄一烛，全熄＝本局 game over（触发死亡铭刻）。
 ## 由 begin_run 按难度/加注初始化，随存档往返；-1 表示尚未初始化（读旧档时按默认补）。
 var run_candles: int = -1
+## v0.129 虚妄蜡烛（极限难度专属补偿）：不占背包格的额外容错，3 点耐久，
+## 每次战败先由它挡下一次熄烛（本次判负但真烛不灭）；首领战开场清空、打赢回满。
+var illusion_candles: int = 0
+const ILLUSION_MAX: int = 3
 
 ## 地图级天气（本作原创机制，源自 JS 版 7 天气）：进每张地图前摇一次，
 ## 本图所有战斗（含普通战与首领战）共用同一种天气；读档沿用不换天。
@@ -71,6 +75,7 @@ func reset_run() -> void:
 	run_chips = 0
 	deck_editor = null
 	run_candles = -1
+	illusion_candles = 0
 	wager = WagerRun.new()
 
 ## 开始一局（新游戏/教学战共用）。记录玩家选择并按流派生成起手牌组。
@@ -83,8 +88,13 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	chapter_index = 0
 	run_items = []   # v0.124 每局消耗品背包从空开始，靠背包客节点获取
 	run_chips = 0    # v0.127 每局筹码从 0 开始，靠战斗溢出伤害结晶
-	# v0.109 本局蜡烛初值：普通 2 支，「独烛」加注压到 1 支（GameState.effect 读加注）。
+	# v0.109 本局蜡烛初值：普通/困难 2 支，「独烛」加注压到 1 支。
+	# v0.129 极限难度：真烛锁死 1 根（设计文档 8.10），无法点亮第二根。
 	run_candles = maxi(1, int(wager.get_effect("candles", 2)))
+	if diff == "extreme":
+		run_candles = 1
+	# v0.129 虚妄蜡烛：极限难度开局赠送 3 点耐久（额外容错，不占背包）。
+	illusion_candles = ILLUSION_MAX if diff == "extreme" else 0
 	# 按流派+难度生成起手牌组（奖励区分：难度越高稀有卡越少）
 	# 黄昏的赌局：加注效果在发卡前生效（薄囊压背包上限等）。
 	var bag_cap := int(wager.get_effect("collection_cap", 0))
@@ -94,11 +104,16 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 		deck_editor = DeckEditor.new()
 		if bag_cap > 0:
 			deck_editor.collection.capacity_override = bag_cap
-	# v0.95 黄昏赌局「灾祸」：加注后把一张灾祸塞进起手牌组。
+	# v0.95 黄昏赌局「灾祸」+ v0.129「诅咒起手」：加注后把灾祸塞进起手牌组。
 	# 牌组恒 20 张，故替换掉一张流派基础卡（灾祸取代它），不破坏原作牌组容量铁律。
-	if int(wager.get_effect("calamity_starter", 0)) > 0 and deck_editor != null:
-		if deck_editor.deck.is_full() and deck_editor.deck.size() > 0:
-			deck_editor.deck.remove_at(deck_editor.deck.size() - 1)
+	# 两个条款都勾则各替换一张（两张灾祸）；只从末尾替换基础卡，不碰稀有/王牌。
+	var curses := int(wager.get_effect("calamity_starter", 0)) + int(wager.get_effect("cursed_starter", 0))
+	for _c in range(mini(curses, 3)):
+		if deck_editor == null:
+			break
+		# 从牌头移除一张基础卡；不从尾部移除，否则会把上一轮刚塞入的灾祸又抠掉（两张条款叠加只剩一张）。
+		if deck_editor.deck.size() > 0:
+			deck_editor.deck.remove_at(0)
 		deck_editor.deck.add(CardInstance.new("calamity"))
 	var l := get_node_or_null("/root/Logger")
 	if l != null:
@@ -142,9 +157,22 @@ func current_candles() -> int:
 	return run_candles
 
 ## v0.109 战败熄一烛；返回剩余（最低 0）。返回 0 即本局 game over。
+## v0.129 虚妄蜡烛：若还有耐久，本次战败由它挡下——真烛不灭、耐久 -1。
 func lose_candle() -> int:
+	if illusion_candles > 0:
+		illusion_candles -= 1
+		return current_candles()   # 真烛不变 → 通常 >0，回地图可继续
 	run_candles = maxi(0, current_candles() - 1)
 	return run_candles
+
+## 首领战开场：虚妄蜡烛无论剩多少耐久全部熄灭（清空）。
+func clear_illusion_for_boss() -> void:
+	illusion_candles = 0
+
+## 打赢首领战后：虚妄蜡烛回满（供极限难度后续"/下局"叙事，本作第一章此处即通关）。
+func restore_illusion() -> void:
+	if difficulty == "extreme":
+		illusion_candles = ILLUSION_MAX
 
 # ---------- v0.124 消耗品背包（跨战斗持久） ----------
 ##  backpack 只收"用一次就没"的物件道具；锤子是常驻工具，拒绝入包。
