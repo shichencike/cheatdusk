@@ -30,6 +30,8 @@ const ART := {
 	"calamity": "calamity",
 	# v0.130 审判：程序化木刻「不公天平」（主权干净，非原作资产）
 	"judgement": "judgement",
+	# v0.131 补齐两张历史缺图：毛皮（钢夹衍生物）、虚无（0/0 印记卡）——程序化木刻线描。
+	"pelt": "pelt", "void": "void",
 }
 
 static var _cache: Dictionary = {}

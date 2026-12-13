@@ -64,6 +64,13 @@ func _ready() -> void:
 	Battle.configure_registry(sigil_registry)
 	reset_run()
 
+## v0.131 历史遗留修复：Battle 的静态 _fallback_registry 曾经强引用本 autoload 持有的
+## SigilRegistry。引擎退出时静态脚本变量与 autoload 成员的释放顺序冲突，4.7.2 上会
+## 在 quit() 之后触发 libc 堆损坏（malloc_consolidate/corrupted size vs prev_size），
+## 让 headless 测试即使全部断言通过也以 SIGABRT(134) 退出。退出前解引用即可。
+func _exit_tree() -> void:
+	Battle.configure_registry(null)
+
 func reset_run() -> void:
 	player_name = ""
 	difficulty = ""

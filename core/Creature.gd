@@ -58,8 +58,14 @@ func _init(card_id_v: String, side_v: String, overrides: Dictionary = {}) -> voi
 	dead = false
 	first_shell_used = false
 	# v0.110：从归一化条目继承 uid / 死亡牌身份（战后据此回写永久损伤）
-	uid = String(overrides.get("uid", ""))
-	is_deathcard = bool(overrides.get("is_deathcard", false)) or card_id_v == "boss_death"
+	# v0.131：Godot 4 的 .get(k, default) 只在键缺失时用默认值；Battle._normalize
+	# 塞的是显式 null（= 用模板默认，照搬 JS ?? 语义）。String(null)/bool(null)
+	# 在 4.7.2 直接抛 "Nonexistent constructor"，与同函数 attack/health/sigils
+	# 的 null 回退不一致——这里补齐，保持整段语义一致。
+	var uid_v: Variant = overrides.get("uid", null)
+	uid = String(uid_v) if uid_v != null else ""
+	var death_v: Variant = overrides.get("is_deathcard", null)
+	is_deathcard = (bool(death_v) if death_v != null else false) or card_id_v == "boss_death"
 
 func total_attack() -> int:
 	return maxi(0, attack + temp_attack + permanent_attack)
