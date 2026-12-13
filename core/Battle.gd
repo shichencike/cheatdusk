@@ -36,6 +36,9 @@ var scale: int = 0
 var turn: int = 0
 var over: bool = false
 var result: String = ""      # win | lose
+## v0.127 本场玩家侧打上天平的溢出伤害累计（push_scale("player", dmg) 的 amount 之和）。
+## 胜利时由 MapScreen 结晶成筹码入账；失败不入账。敌人侧的伤害不计入。
+var chips_earned: int = 0
 
 var main_deck: Array = []    # 单一牌组抽弃循环（v0.65）：cardId 数组
 var discard: Array = []
@@ -1103,6 +1106,9 @@ func attack_from(attacker: Creature, lane_index: int) -> void:
 func push_scale(side_v: String, amount: int) -> void:
 	var before := scale
 	scale += amount if side_v == "player" else -amount
+	# v0.127 玩家侧溢出伤害结晶为筹码候选（胜利才兑现；此处只累计）。
+	if side_v == "player":
+		chips_earned += maxi(0, amount)
 	_log(1, "天平 %d → %d（%s 溢出 %d）" % [before, scale, side_v, amount],
 		{"side": side_v, "amount": amount, "scaleBefore": before, "scaleAfter": scale})
 	_event("scale_changed", {"scale": scale})
@@ -1250,6 +1256,10 @@ func deathcard_wear_report() -> Dictionary:
 			"min_atk": int(v.get("min_atk", 0)),
 		}
 	return out
+
+## v0.127 本场可结晶的筹码数：仅胜利兑现，失败返回 0。
+func earned_chips() -> int:
+	return chips_earned if result == "win" else 0
 
 func end_battle(result_v: String, meta: Dictionary = {}) -> void:
 	if over:

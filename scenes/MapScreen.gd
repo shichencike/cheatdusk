@@ -580,6 +580,11 @@ func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
 				var removed: Array = GameState.consume_items(spent)
 				for iid in removed:
 					_log_map("消耗品用尽：%s 从背包永久移除" % ItemCatalog.display_name(String(iid)))
+			# v0.127 胜利把本场溢出伤害结晶为筹码入账（失败 earned_chips() 返回 0）。
+			var chips: int = int(b.call("earned_chips"))
+			if chips > 0:
+				var total := GameState.add_chips(chips)
+				_log_map("溢出伤害 %d 结晶为筹码，本局共 %d 枚" % [chips, total])
 			var report: Dictionary = b.call("deathcard_wear_report")
 			if not report.is_empty() and GameState.deck_editor != null:
 				var wr: Dictionary = DeathCardWear.apply_report(GameState.deck_editor.deck.cards, report)
@@ -740,6 +745,7 @@ func _save_progress(node_id: String) -> void:
 		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
 		"run_items": GameState.items_save_data(),  # v0.124 消耗品背包随档往返
+		"run_chips": GameState.chips(),  # v0.127 筹码随档往返
 		"deck": loadout.get("deck", []),
 		"collection": loadout.get("collection", []),
 	}
@@ -769,6 +775,9 @@ func _restore_progress() -> void:
 	# v0.124 恢复消耗品背包（旧档无此字段则保持空）
 	if st.has("run_items"):
 		GameState.restore_items(st.get("run_items", []))
+	# v0.127 恢复筹码（旧档无此字段则保持 begin_run 的 0）
+	if st.has("run_chips"):
+		GameState.run_chips = maxi(0, int(st.get("run_chips", 0)))
 	# 用存档里可能的牌组覆盖（读档入口已恢复过一次，这里兜底一致）
 	if st.has("deck") or st.has("collection"):
 		GameState.deck_editor = DeckEditor.from_save({

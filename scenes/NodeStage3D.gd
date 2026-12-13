@@ -121,8 +121,11 @@ func set_node_type(type: String) -> void:
 			_device = Factory.make_steam_valve(self, at, 1.15)
 		"magic_circle":
 			_device = Factory.make_magic_circle(self, at, 1.35)
-		"merchant", "event":
-			# v0.107：商人/事件 = 诸神黄昏·焚尽重生（造卡仪式），摆焚炉而非书
+		"merchant":
+			# v0.127：商人 = 赌场柜台（筹码买道具/卡）；event 仍走焚炉造卡仪式
+			_device = Factory.make_casino_shop(self, at, 1.15)
+		"event":
+			# v0.107：事件 = 诸神黄昏·焚尽重生（造卡仪式），摆焚炉
 			_device = Factory.make_crematorium(self, at, 1.25)
 		"graveyard":
 			# v0.109：墓园 = 召回先人之卡，同一座焚尽重生之火
@@ -462,10 +465,59 @@ func revealed_item_report() -> Dictionary:
 	var out := {
 		"has": _revealed_item != null and is_instance_valid(_revealed_item),
 		"item_id": "",
+		"kind": "",
 	}
 	if out["has"] and _revealed_item.has_meta("revealed_item_id"):
 		out["item_id"] = String(_revealed_item.get_meta("revealed_item_id"))
+	if out["has"] and _revealed_item.has_meta("reveal_kind"):
+		out["kind"] = String(_revealed_item.get_meta("reveal_kind"))
 	return out
+
+## v0.127 商人购买演出：筹码塔顶层弹飞一枚（付出代价），
+## 商品实体（道具低模 / 卡牌堆）从货架浮起到柜台中央并自转。kind=item|card，item_id=道具id或卡id。
+func play_shop_buy(kind: String, item_id: String) -> void:
+	if _device == null or _device_type != "merchant":
+		return
+	var towers: Array = _device.get_meta("chip_towers") as Array if _device.has_meta("chip_towers") else []
+	# 筹码塔顶层弹飞（取中间蓝塔，向右上飞出并淡出缩放）
+	if not towers.is_empty():
+		var mid: Array = towers[min(1, towers.size() - 1)] as Array
+		if not mid.is_empty():
+			var top: MeshInstance3D = mid[mid.size() - 1] as MeshInstance3D
+			if top != null and is_instance_valid(top):
+				var twc := _mk_tween()
+				twc.tween_property(top, "position", Vector3(top.position.x + 0.8, top.position.y + 1.6, top.position.z + 0.3), 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				twc.parallel().tween_property(top, "scale", Vector3(0.01, 0.01, 0.01), 0.45)
+	# 商品浮现锚点
+	var anchor: Node3D = _device.get_meta("reveal_anchor") as Node3D if _device.has_meta("reveal_anchor") else null
+	if anchor == null:
+		return
+	if _revealed_item != null and is_instance_valid(_revealed_item):
+		_revealed_item.queue_free()
+	_revealed_item = null
+	var item: Node3D = null
+	if kind == "item":
+		if item_id == ItemCatalog.ID_BANK: item = Factory.make_bank(anchor, Vector3(0, 0, 0), 0.95)
+		elif item_id == ItemCatalog.ID_SCISSORS: item = Factory.make_scissors(anchor, Vector3(0, 0, 0), 0.95)
+		elif item_id == ItemCatalog.ID_HOURGLASS: item = Factory.make_hourglass(anchor, Vector3(0, 0, 0), 0.95)
+		elif item_id == ItemCatalog.ID_MIRROR: item = Factory.make_mirror(anchor, Vector3(0, 0, 0), 0.95)
+	else:
+		# 卡牌：一张立起的卡背（赌场买牌的实体感）
+		item = Factory.make_deck_stack(anchor, Vector3(0, 0, 0), Color("8e2b22"), 0.7)
+	if item == null:
+		return
+	_revealed_item = item
+	item.set_meta("revealed_item_id", item_id)
+	item.set_meta("reveal_kind", kind)
+	item.position.y = 0.4
+	item.scale = Vector3(0.25, 0.25, 0.25)
+	var tw := _mk_tween()
+	tw.tween_property(item, "position:y", 0.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(item, "scale", Vector3(1.0, 1.0, 1.0), 0.5).set_trans(Tween.TRANS_BACK)
+	var spin := _mk_tween()
+	spin.tween_interval(0.6)
+	spin.tween_property(item, "rotation:y", TAU, 7.0).set_trans(Tween.TRANS_LINEAR)
+	spin.set_loops()
 
 func reset_plaque() -> void:
 	if _plaque == null:
@@ -483,9 +535,10 @@ func scene_report() -> Dictionary:
 		"has_3d_bolts": _device_type == "lightning" and _device != null and _device.has_meta("bolts"),
 		"has_3d_wheel": (_device_type == "steam_room" or _device_type == "campfire") and _device != null and _device.has_meta("wheel"),
 		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
-		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event" or _device_type == "graveyard") and _device != null and _device.has_meta("flames"),
+		"has_3d_crematorium": (_device_type == "event" or _device_type == "graveyard") and _device != null and _device.has_meta("flames"),
 		"has_3d_holo_printer": _device_type == "packrat" and _device != null and _device.has_meta("blueprint") and _device.has_meta("furnace_flames"),
-		"has_3d_revealed_item": _device_type == "packrat" and _revealed_item != null and is_instance_valid(_revealed_item),
+		"has_3d_casino_shop": _device_type == "merchant" and _device != null and _device.has_meta("chip_towers") and _device.has_meta("slots"),
+		"has_3d_revealed_item": (_device_type == "packrat" or _device_type == "merchant") and _revealed_item != null and is_instance_valid(_revealed_item),
 		"has_plaque": _plaque != null,
 	}
 

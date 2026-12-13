@@ -8,6 +8,7 @@ signal node_finished()   # 结算完成、玩家关闭 → 通知地图刷新
 
 const SteamCard := preload("res://scenes/SteamCard.gd")
 const BlueprintCard := preload("res://scenes/BlueprintCard.gd")
+const ShopCard := preload("res://scenes/ShopCard.gd")
 
 var _node_type: String = ""
 var _node_label: String = ""
@@ -57,7 +58,9 @@ func _ready() -> void:
 			_build_lightning()
 		"magic_circle":
 			_build_magic()
-		"merchant", "event":
+		"merchant":
+			_build_merchant()
+		"event":
 			_build_event()
 		"graveyard":
 			_build_graveyard()
@@ -509,6 +512,177 @@ func _legacy_event() -> void:
 ## → 灰烬里实体道具浮现入手。内核是"图纸=设计，焚炉=赋灵"（呼应诸神黄昏焚尽重生母题）。
 var _packrat_choices: Array = []
 var _packrat_busy: bool = false
+
+# ---------- v0.127 商人 · 赌场柜台（筹码买道具/卡） ----------
+var _shop_offers: Array = []
+var _shop_busy: bool = false
+var _shop_balance_label: Label = null
+
+func _build_merchant() -> void:
+	_shop_offers = _events.shop_offers(GameState.side_deck, GameState)
+	_shop_busy = false
+	if _use_3d and _stage3d != null:
+		_build_merchant_entity()
+	else:
+		_build_merchant_form()
+
+## 商人实体模式：赌场柜台居中放大、镜头推近，顶部筹码余额浮字，底部货架卡带。
+func _build_merchant_entity() -> void:
+	_entity_mode = true
+	if _box != null:
+		_box.hide()
+	if _shade != null:
+		_shade.color = Color(0.04, 0.03, 0.02, 0.10)
+	if _stage3d.has_method("focus_device"):
+		_stage3d.call("focus_device")
+	for c in _steam_overlay.get_children():
+		c.queue_free()
+	var title := UIFactory.title("商 人 · 赌 场 柜 台")
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_left = 40
+	title.offset_right = -200
+	title.offset_top = 14
+	_steam_overlay.add_child(title)
+	# 筹码余额浮字（购买后刷新）
+	_shop_balance_label = UIFactory.body_text("")
+	_shop_balance_label.name = "ShopBalance"
+	_shop_balance_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_shop_balance_label.offset_left = 40
+	_shop_balance_label.offset_right = -200
+	_shop_balance_label.offset_top = 60
+	_shop_balance_label.add_theme_font_size_override("font_size", 20)
+	_shop_balance_label.add_theme_color_override("font_color", Color("f0d878"))
+	if _shop_balance_label is Label:
+		_shop_balance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_refresh_shop_balance()
+	_steam_overlay.add_child(_shop_balance_label)
+	var leave := UIFactory.button("离开柜台")
+	leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	leave.offset_left = -170
+	leave.offset_top = 16
+	leave.pressed.connect(_close)
+	_steam_overlay.add_child(leave)
+	_steam_overlay.show()
+	# 底部货架卡带：道具区 + 卡牌区，共用 ShopCard
+	_build_shop_rail()
+
+func _refresh_shop_balance() -> void:
+	if _shop_balance_label != null and is_instance_valid(_shop_balance_label):
+		_shop_balance_label.text = "筹码 %d" % GameState.chips()
+
+func _build_shop_rail() -> void:
+	for c in _steam_rail.get_children():
+		c.queue_free()
+	for i in range(_shop_offers.size()):
+		var offer: Dictionary = _shop_offers[i]
+		var card: Control = ShopCard.new()
+		card.setup(i, offer)
+		card.custom_minimum_size = Vector2(132, 172)
+		card.size = Vector2(132, 172)
+		card.picked.connect(_on_shop_pick)
+		_steam_rail.add_child(card)
+	_steam_rail.get_parent().show()
+
+## 2D 回退（headless/弱机）：文字货架 + 价格 + 购买按钮，逻辑与实体模式同一套 shop_buy。
+func _build_merchant_form() -> void:
+	_head("商人 · 赌场柜台", "筹码 %d" % GameState.chips())
+	_add_message()
+	_say("兜帽商人推开筹码盘：想清楚再押，柜台不赊账。")
+	for i in range(_shop_offers.size()):
+		var offer: Dictionary = _shop_offers[i]
+		var nm := String(offer.get("name", "?"))
+		var price := int(offer.get("price", 0))
+		var tag := "牌" if String(offer.get("kind", "")) == "card" else "物"
+		var can := bool(offer.get("affordable", false)) and not bool(offer.get("owned", false))
+		var btn := UIFactory.button("[%s] %s · %d 筹码%s" % [
+			tag, nm, price, "（已拥有）" if bool(offer.get("owned", false)) else "（不足）" if not can else ""])
+		btn.disabled = not can
+		btn.custom_minimum_size = Vector2(0, 46)
+		btn.pressed.connect(_on_shop_pick.bind(i, null))
+		_panel.add_child(btn)
+	var skip := UIFactory.button("离开柜台")
+	skip.pressed.connect(_close)
+	_panel.add_child(skip)
+
+## 点货架商品：飞向柜台（实体模式）→ 结算购买 → 3D 演出 → 结果浮字。
+func _on_shop_pick(index: int, card_node: Control = null) -> void:
+	if _shop_busy or index < 0 or index >= _shop_offers.size():
+		return
+	var offer: Dictionary = _shop_offers[index]
+	if not bool(offer.get("affordable", false)) or bool(offer.get("owned", false)):
+		return
+	_shop_busy = true
+	if card_node != null and is_instance_valid(card_node) and DisplayServer.get_name() != "headless":
+		var target_screen := Vector2(size.x * 0.40, size.y * 0.52)
+		var xform := card_node.get_global_transform_with_canvas()
+		var center: Vector2 = xform.origin + (card_node.size * 0.5) * xform.get_scale()
+		var delta := target_screen - center
+		var target_local: Vector2 = card_node.position + delta / xform.get_scale()
+		var tw: Tween = card_node.call("fly_to", target_local)
+		for c in _steam_rail.get_children():
+			if c != card_node and c is Control:
+				var otw := create_tween()
+				otw.tween_property(c as Control, "modulate:a", 0.22, 0.28)
+		await tw.finished
+		if not is_instance_valid(self):
+			return
+	_do_shop_buy(index, offer, card_node)
+
+func _do_shop_buy(index: int, offer: Dictionary, card_node: Control) -> void:
+	var kind := String(offer.get("kind", "item"))
+	var iid := String(offer.get("id", ""))
+	var nm := String(offer.get("name", iid))
+	var price := int(offer.get("price", 0))
+	# 结算（扣筹码 + 授予 + 账本）——与演出解耦，headless 也走这里。
+	var r: Dictionary = _events.shop_buy(index, GameState.side_deck, _shop_offers, GameState, GameState)
+	var ok := bool(r.get("ok", false))
+	# 3D 购买演出：筹码弹飞 + 商品浮现（仅成功时给商品，失败只有筹码不动）
+	if ok and _stage3d != null and _stage3d.has_method("play_shop_buy"):
+		_stage3d.call("play_shop_buy", kind, iid)
+	_sfx("scale_weight", 0.0)
+	if ok:
+		_sfx("cremation_reveal", 0.25)
+		if _fx != null:
+			_fx.call("pulse", self, "toastIn")
+	# 顶部结果浮字（商人专用 Shop* 前缀，不与背包客行冲突）
+	var result_text := ""
+	var result_color := Color("d0603a")
+	if ok:
+		result_text = "【%s】归你了 · 花去 %d 筹码" % [nm, price]
+		result_color = Color("f0d878") if kind == "item" else Color("d8a24a")
+	else:
+		result_text = "柜台摇头：%s" % String(r.get("reason", "交易未成"))
+	_put_shop_line(result_text, 100, result_color, 22)
+	_refresh_shop_balance()
+	if card_node != null and is_instance_valid(card_node):
+		var ctw := create_tween()
+		ctw.tween_property(card_node, "modulate:a", 0.0, 0.4)
+	# 刷新货架：已购道具标"已拥有"、余额变化更新 affordable（重建卡带）
+	_shop_offers = _events.shop_offers(GameState.side_deck, GameState)
+	if _use_3d and _stage3d != null:
+		await get_tree().create_timer(0.5).timeout
+		if not is_instance_valid(self):
+			return
+		_build_shop_rail()
+	_shop_busy = false
+
+## 商人专用顶部浮字：写新行前清掉所有 Shop* 行，避免叠字（不碰背包客 Packrat* 行）。
+func _put_shop_line(text: String, top: int, color: Color, size: int = 18) -> void:
+	for c in _steam_overlay.get_children():
+		if c is Label and String((c as Label).name).begins_with("Shop") \
+			and String((c as Label).name) != "ShopBalance":
+			c.queue_free()
+	var line := UIFactory.body_text(text)
+	line.name = "ShopResult"
+	line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	line.offset_left = 40
+	line.offset_right = -40
+	line.offset_top = top
+	line.add_theme_font_size_override("font_size", size)
+	line.add_theme_color_override("font_color", color)
+	if line is Label:
+		(line as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_overlay.add_child(line)
 
 func _build_packrat() -> void:
 	# v0.125 实体模式：3D 舞台在场时隐藏 2D 面板，走全息工坊实体交互（同蒸汽水房范式）。

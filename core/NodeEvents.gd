@@ -268,6 +268,10 @@ func can_cremate() -> bool:
 ## 不重复授予（背包已有则 granted=false，UI 走保底提示）。账本记录取证。
 var blueprint_ledger: Array = []
 
+## v0.127 商人（赌场柜台）交易账本：逐条记下每次「花筹码→入手道具/卡」。
+## 价格/余额/授予结果都留痕，供取证与 UI 结算文案使用。
+var shop_ledger: Array = []
+
 func grant_blueprint_item(item_id: String, items_api: Node = null) -> Dictionary:
 	var def := ItemCatalog.by_id(item_id)
 	if def.is_empty():
@@ -304,3 +308,110 @@ func _pick_reward_id(side: String) -> String:
 func _log(level: String, message: String) -> void:
 	if _logger != null:
 		_logger.call("write", level, "map", message)
+
+# ---------- v0.127 商人 · 赌场柜台（筹码买道具/卡） ----------
+## 货架定价表：道具区 = 4 件消耗品（3~5 筹码，锤子常驻不卖）；
+## 卡牌区 = 流派王牌 + 3 张稀有卡（7~10 筹码）。价格是"信息"不是教学（见去说教原则）。
+const SHOP_ITEM_PRICES: Dictionary = {"bank": 3, "scissors": 4, "hourglass": 5, "mirror": 4}
+const SHOP_CARD_POOL: Array[String] = ["raven", "stag", "boar", "golem"]
+const SHOP_CARD_PRICES: Dictionary = {"raven": 7, "stag": 8, "boar": 9, "golem": 10}
+
+## 生成货架：道具区（未持有的消耗品）+ 卡牌区（王牌 1 + 稀有 3），
+## 每项带 price/affordable/owned。chips_api 为 GameState（读 chips），可空（默认 0）。
+## side 决定王牌 id。用 _rng 洗卡池顺序以便确定性测试。
+func shop_offers(side: String = "", chips_api: Node = null) -> Array:
+	var balance := 0
+	if chips_api != null and chips_api.has_method("chips"):
+		balance = int(chips_api.call("chips"))
+	var offers: Array = []
+	# 道具区：4 件消耗品，固定顺序（价格由低到高，货架左→右）
+	for iid in ["bank", "scissors", "hourglass", "mirror"]:
+		var def := ItemCatalog.by_id(iid)
+		if def.is_empty():
+			continue
+		var price := int(SHOP_ITEM_PRICES.get(iid, 5))
+		offers.append({
+			"kind": "item", "id": iid,
+			"name": String(def.get("name", iid)), "short": String(def.get("short", "")),
+			"desc": String(def.get("desc", "")), "color": String(def.get("color", "")),
+			"price": price, "affordable": balance >= price,
+			"owned": _item_owned(iid, chips_api),
+		})
+	# 卡牌区：流派王牌（必在）+ 3 张稀有卡（洗牌取 3）
+	var ace_id := _pick_reward_id(side)
+	offers.append(_card_offer(ace_id, 8, balance, "ace"))
+	var pool := SHOP_CARD_POOL.duplicate()
+	# 用注入 rng 洗牌（确定性）
+	for i in range(pool.size() - 1, 0, -1):
+		var j := int(_roll() * float(i + 1))
+		var tmp: String = pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
+	for cid in pool:
+		offers.append(_card_offer(cid, int(SHOP_CARD_PRICES.get(cid, 8)), balance, "card"))
+	return offers
+
+func _card_offer(card_id: String, price: int, balance: int, sub_kind: String) -> Dictionary:
+	var tpl := CardCatalog.by_id(card_id)
+	# 王牌 id（如 skeleton_rare）不在 CardCatalog，走 card_display_name 得中文名。
+	var nm := card_display_name(CardInstance.new(card_id))
+	var desc := String(tpl.get("desc", ""))
+	if desc == "":
+		desc = "流派的王牌造物，值得为它花一把筹码。"
+	return {
+		"kind": "card", "sub": sub_kind, "id": card_id,
+		"name": nm, "short": nm.substr(0, 1),
+		"desc": desc, "color": "b8943f",
+		"price": price, "affordable": balance >= price,
+		"owned": false,
+	}
+
+func _item_owned(item_id: String, chips_api: Node) -> bool:
+	if chips_api != null and chips_api.has_method("has_item"):
+		return bool(chips_api.call("has_item", item_id))
+	return false
+
+## 购买第 index 件货架商品。chips_api=GameState（扣筹码/查持有），items_api=GameState（授予道具）。
+## 校验：index 有效→筹码足→不重复持有→授予成功才扣筹码（原子：授予失败不扣）。
+## 返回 {ok, kind, id, name, price, balance, reason, seq}。
+func shop_buy(index: int, side: String, offers: Array, chips_api: Node = null, items_api: Node = null) -> Dictionary:
+	if index < 0 or index >= offers.size():
+		return {"ok": false, "reason": "货架无此商品"}
+	var offer: Dictionary = offers[index]
+	var price := int(offer.get("price", 0))
+	var kind := String(offer.get("kind", ""))
+	var iid := String(offer.get("id", ""))
+	var nm := String(offer.get("name", iid))
+	# 取 GameState（注入优先，兜底 autoload）
+	var gs := chips_api
+	if gs == null:
+		gs = Engine.get_main_loop().root.get_node_or_null("GameState")
+	var bal := int(gs.call("chips")) if gs != null and gs.has_method("chips") else 0
+	if bal < price:
+		return {"ok": false, "reason": "筹码不够", "price": price, "balance": bal}
+	# 授予（先授予，成功再扣筹码，避免"扣了钱没拿到货"）
+	var granted := false
+	if kind == "item":
+		var target := items_api if items_api != null else gs
+		if target != null and target.has_method("grant_item"):
+			granted = bool(target.call("grant_item", iid))
+	elif kind == "card":
+		if _editor != null and _editor.collection.can_add():
+			granted = _editor.collection.add(CardInstance.new(iid))
+	# 扣筹码（授予成功才扣）
+	var new_bal := bal
+	if granted and gs != null and gs.has_method("spend_chips"):
+		gs.call("spend_chips", price)
+		new_bal = int(gs.call("chips"))
+	var record := {
+		"seq": shop_ledger.size() + 1, "kind": kind, "id": iid, "name": nm,
+		"price": price, "granted": granted, "balance_after": new_bal,
+	}
+	shop_ledger.append(record)
+	_log("info", "商人交易：花 %d 筹码买【%s】%s（余额 %d，第 %d 笔）" % [
+		price, nm, "成功" if granted else "失败", new_bal, int(record["seq"])])
+	return {
+		"ok": granted, "kind": kind, "id": iid, "name": nm,
+		"price": price, "balance": new_bal, "seq": int(record["seq"]),
+		"reason": "" if granted else "背包/牌组已满，或已持有该道具",
+	}

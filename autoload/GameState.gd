@@ -24,6 +24,12 @@ var map_weather: Dictionary = {}
 ## 与卡牌背包(DeckEditor.collection)是两个独立系统：这里存道具 id，那里存 CardInstance。
 var run_items: Array = []
 
+## v0.127 本局筹码（跨战斗持久）——原作「过量伤害=牙齿砝码」的结晶，本作改称筹码、
+## 形制借鉴赌场筹码。每场战斗胜利时把打上天平的溢出伤害量结晶为筹码，累计到本局；
+## 商人节点（赌场柜台）处花筹码买道具/卡牌。战败不入账；新开一局从 0 开始。
+## 与 run_items（道具背包）、蜡烛（命）是三条独立资源线。随存档往返。
+var run_chips: int = 0
+
 # 当前局面的牌组与背包（单一牌组20 + 背包60）。begin_run 时按流派生成。
 var deck_editor: DeckEditor = null
 var _starter: StarterDeck = StarterDeck.new()
@@ -62,6 +68,7 @@ func reset_run() -> void:
 	chapter_index = 0
 	map_weather = {}
 	run_items = []
+	run_chips = 0
 	deck_editor = null
 	run_candles = -1
 	wager = WagerRun.new()
@@ -75,6 +82,7 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	side_deck = side
 	chapter_index = 0
 	run_items = []   # v0.124 每局消耗品背包从空开始，靠背包客节点获取
+	run_chips = 0    # v0.127 每局筹码从 0 开始，靠战斗溢出伤害结晶
 	# v0.109 本局蜡烛初值：普通 2 支，「独烛」加注压到 1 支（GameState.effect 读加注）。
 	run_candles = maxi(1, int(wager.get_effect("candles", 2)))
 	# 按流派+难度生成起手牌组（奖励区分：难度越高稀有卡越少）
@@ -178,6 +186,23 @@ func restore_items(data: Variant) -> void:
 		var sid := String(v)
 		if is_consumable_item(sid) and not run_items.has(sid):
 			run_items.append(sid)
+
+# ---------- v0.127 筹码（战斗溢出伤害结晶，商人处消费） ----------
+func chips() -> int:
+	return maxi(0, run_chips)
+
+## 战斗胜利入账溢出伤害结晶。amount 为本次推上天平的溢出伤害量（>0 才入账）。
+func add_chips(amount: int) -> int:
+	run_chips = maxi(0, run_chips + maxi(0, amount))
+	return run_chips
+
+## 花筹码。余额不足则整笔拒绝、返回 false（不做部分扣减）。
+func spend_chips(cost: int) -> bool:
+	var c := maxi(0, cost)
+	if run_chips < c:
+		return false
+	run_chips -= c
+	return true
 
 func return_to_menu() -> void:
 	## 通关/退出统一回主菜单，并清空局面。

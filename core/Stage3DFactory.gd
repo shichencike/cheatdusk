@@ -1092,3 +1092,110 @@ static func make_holo_printer(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.
 	root.set_meta("furnace_glow", crucible)
 	root.set_meta("flying_blueprint", fly_bp)
 	return root
+
+## v0.127 商人 · 赌场柜台装置（筹码买道具/卡）。
+## 绿呢绒台面 + 暗木柜体 + 黄铜包边 + 三座筹码塔（红/蓝/金叠层圆盘，借鉴赌场筹条形制，
+## 非任何原作素材）+ 后方货架（陈列道具/卡位）+ 顶部轮盘灯。程序化低模、禁阴影、Web 友好。
+## meta 暴露给 NodeStage3D 做购买演出（筹码塔减层 + 商品浮现）。
+static func make_casino_shop(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.0), s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "CasinoShop3D"
+	root.position = at
+	parent.add_child(root)
+
+	# ---- 柜体：暗木主体 + 绿呢绒台面 + 黄铜包边 ----
+	make_box(root, Vector3(0, 0.45 * s, 0), Vector3(3.9 * s, 0.9 * s, 1.7 * s), Color("241a12"))
+	make_box(root, Vector3(0, 0.92 * s, 0), Vector3(4.1 * s, 0.10 * s, 1.9 * s), Color("1c3a2c"))   # 绿呢绒
+	# 台面内衬浅绿描边
+	make_box(root, Vector3(0, 0.975 * s, 0), Vector3(3.7 * s, 0.02 * s, 1.5 * s), Color("24543c"))
+	# 黄铜包边（四条细条）
+	make_box(root, Vector3(0, 0.98 * s, -0.78 * s), Vector3(4.1 * s, 0.06 * s, 0.10 * s), Color("9a7426"), Color("3a2a08", 0.2))
+	make_box(root, Vector3(0, 0.98 * s, 0.78 * s), Vector3(4.1 * s, 0.06 * s, 0.10 * s), Color("9a7426"), Color("3a2a08", 0.2))
+	make_box(root, Vector3(-2.0 * s, 0.98 * s, 0), Vector3(0.10 * s, 0.06 * s, 1.6 * s), Color("9a7426"))
+	make_box(root, Vector3(2.0 * s, 0.98 * s, 0), Vector3(0.10 * s, 0.06 * s, 1.6 * s), Color("9a7426"))
+	# 柜面抽屉线（暗示收银抽屉）
+	for k in range(3):
+		make_box(root, Vector3((float(k) - 1.0) * 1.15 * s, 0.42 * s, 0.86 * s),
+			Vector3(0.9 * s, 0.34 * s, 0.04 * s), Color("312316"))
+
+	# ---- 三座筹码塔：红/蓝/金，叠层圆盘（赌场筹码形制：盘面+环纹） ----
+	var chip_towers: Array = []
+	var chip_specs: Array = [
+		{"x": -1.25, "col": "8e2b22", "ring": "d8a848"},
+		{"x": 0.0, "col": "1d4e8a", "ring": "c8d4e8"},
+		{"x": 1.25, "col": "9a7426", "ring": "f0d878"},
+	]
+	for spec in chip_specs:
+		var tower := Node3D.new()
+		tower.name = "ChipTower"
+		tower.position = Vector3(float(spec["x"]) * s, 1.0 * s, 0.32 * s)
+		root.add_child(tower)
+		var chip_count := 6
+		var chips: Array = []
+		for i in range(chip_count):
+			var y: float = 0.04 + float(i) * 0.075
+			# 筹码盘（圆柱薄片）+ 环纹（略小一圈亮色薄片叠在上面）
+			var disc := make_cylinder(tower, Vector3(0, y * s, 0), 0.26 * s, 0.07 * s,
+				Color(String(spec["col"])), Color(0, 0, 0, 0), 16)
+			make_cylinder(tower, Vector3(0, (y + 0.038) * s, 0), 0.19 * s, 0.008 * s,
+				Color(String(spec["ring"])), Color(String(spec["ring"]), 0.15), 16)
+			disc.name = "Chip"
+			chips.append(disc)
+		chip_towers.append(chips)
+
+	# ---- 后方货架：两层，上层 4 个道具位，下层卡牌堆 ----
+	var shelf := Node3D.new()
+	shelf.name = "ShopShelf"
+	shelf.position = Vector3(0, 0, -1.15 * s)
+	root.add_child(shelf)
+	make_box(shelf, Vector3(0, 1.55 * s, 0), Vector3(3.6 * s, 0.12 * s, 0.5 * s), Color("2a1e14"))
+	make_box(shelf, Vector3(0, 2.35 * s, 0), Vector3(3.6 * s, 0.12 * s, 0.5 * s), Color("2a1e14"))
+	make_box(shelf, Vector3(-1.75 * s, 1.95 * s, 0), Vector3(0.12 * s, 1.6 * s, 0.5 * s), Color("2a1e14"))
+	make_box(shelf, Vector3(1.75 * s, 1.95 * s, 0), Vector3(0.12 * s, 1.6 * s, 0.5 * s), Color("2a1e14"))
+	# 货架上 4 个道具位（小木托盘，供演出时摆商品实体）
+	var slots: Array = []
+	for k in range(4):
+		var slot := Node3D.new()
+		slot.name = "ShopSlot"
+		slot.position = Vector3((float(k) - 1.5) * 0.85 * s, 1.62 * s, 0)
+		shelf.add_child(slot)
+		make_cylinder(slot, Vector3(0, 0.02 * s, 0), 0.30 * s, 0.05 * s, Color("4a3520"), Color(0, 0, 0, 0), 12)
+		slots.append(slot)
+	# 货架下层：卡牌堆（复用卡牌堆语汇）
+	var cards := make_deck_stack(shelf, Vector3(0.9 * s, 2.42 * s, 0), Color("7a2018"), 0.5)
+	cards.name = "ShopCardStack"
+
+	# ---- 顶部轮盘灯：红黑相间的圆盘 + 中央指针（赌场轮盘的抽象） ----
+	var wheel := Node3D.new()
+	wheel.name = "RouletteLamp"
+	wheel.position = Vector3(0, 3.25 * s, -0.2 * s)
+	root.add_child(wheel)
+	make_cylinder(wheel, Vector3(0, 0, 0), 0.62 * s, 0.10 * s, Color("1a1a18"), Color(0, 0, 0, 0), 20)
+	for k in range(8):
+		var ang: float = TAU * float(k) / 8.0
+		var seg_col: Color = Color("9a2a20") if k % 2 == 0 else Color("181210")
+		var seg := make_box(wheel, Vector3(cos(ang) * 0.42 * s, 0.06 * s, sin(ang) * 0.42 * s),
+			Vector3(0.22 * s, 0.02 * s, 0.22 * s), seg_col)
+		seg.rotation.y = -ang
+	make_sphere(wheel, Vector3(0, 0.10 * s, 0), 0.10 * s, Color("e8c860"), Color("e8c860", 0.3))
+	var wheel_light := OmniLight3D.new()
+	wheel_light.light_color = Color("e0a040")
+	wheel_light.light_energy = 0.5
+	wheel_light.omni_range = 4.0 * s
+	wheel_light.shadow_enabled = false
+	wheel_light.light_bake_mode = Light3D.BAKE_STATIC
+	wheel_light.position = Vector3(0, 0.3 * s, 0)
+	wheel.add_child(wheel_light)
+
+	# 商品浮现锚点（购买演出：道具/卡从货架飞到柜台中央浮现）
+	var reveal := Node3D.new()
+	reveal.name = "ShopRevealAnchor"
+	reveal.position = Vector3(0, 1.35 * s, 0.1 * s)
+	root.add_child(reveal)
+
+	root.set_meta("chip_towers", chip_towers)
+	root.set_meta("slots", slots)
+	root.set_meta("card_stack", cards)
+	root.set_meta("wheel", wheel)
+	root.set_meta("reveal_anchor", reveal)
+	return root
