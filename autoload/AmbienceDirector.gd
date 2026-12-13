@@ -20,6 +20,17 @@ const RATE := 22050
 const SCENES: Array[String] = ["menu", "map", "battle", "node", "ritual"]
 const FADE := 1.2
 
+# v0.120 CC0 公共素材整曲（kaino.dev，公共领域贡献，可商用/可改/无需署名）。
+# 选曲忠于原作"guitars/folk/traditional tunings"基调与场景情绪；程序化合成留作加载失败降级。
+# 授权与来源见 docs/考证档案/音频素材-CC0授权与选曲档案.md
+const TRACK_PATHS: Dictionary = {
+	"menu":   "res://data/audio/menu.ogg",     # Silent Voltage · Acoustic folk · Warm · A minor · 80BPM
+	"map":    "res://data/audio/map.ogg",      # Silent Ritual · Celtic folk · Mysterious · A minor · 126BPM
+	"battle": "res://data/audio/battle.ogg",   # Analog Runner · Dark ambient · Ominous · E minor · 52BPM
+	"node":   "res://data/audio/node.ogg",     # Velvet Forest · Acoustic folk · Nostalgic · G major · 84BPM
+	"ritual": "res://data/audio/ritual.ogg",   # Northern Satellite · Ambient · Ethereal · C minor · 61BPM
+}
+
 # 场景配方：音符 [起秒, 频率, 时值]（D 多利亚 / 小调五声），drone 基频，衰减，音高增益。
 # 全部忠于"拨弦民谣 + 温暖里透出诡异"：不用阴森音色，用稀疏、留白、低音持续。
 const RECIPES: Dictionary = {
@@ -48,16 +59,21 @@ const RECIPES: Dictionary = {
 	},
 }
 
-var _cache: Dictionary = {}          # scene -> {"music": AudioStreamWAV, "air": AudioStreamWAV}
+var _cache: Dictionary = {}          # scene -> {"music": AudioStreamWAV, "air": AudioStreamWAV}（程序化降级）
+var _tracks: Dictionary = {}         # scene -> AudioStreamOggVorbis（CC0 真实曲目，懒加载）
 var _music: AudioStreamPlayer = null
 var _air: AudioStreamPlayer = null
+var _track: AudioStreamPlayer = null  # v0.120 CC0 整曲轨（与程序化双轨互斥）
 var _cur: String = ""
 var _music_on: bool = true
 var _air_on: bool = true
 var _master: float = 0.8
 var _music_db: float = -7.0
 var _air_db: float = -14.0
+var _track_db: float = -9.0
 var _bound: bool = false
+var _use_real: bool = true           # v0.120 默认优先 CC0 真实曲目；加载失败自动回退程序化
+var _real_ok: bool = false           # 本会话至少一首真实曲目加载成功
 
 func _ready() -> void:
 	_music = AudioStreamPlayer.new()
@@ -68,30 +84,57 @@ func _ready() -> void:
 	_air.name = "AmbienceAir"
 	_air.bus = "Master"
 	add_child(_air)
+	_track = AudioStreamPlayer.new()
+	_track.name = "AmbienceTrack"
+	_track.bus = "Master"
+	add_child(_track)
+	_track.finished.connect(_on_track_finished)
 	call_deferred("_bind_router")
 	call_deferred("_load_prefs")
 	var l := get_node_or_null("/root/Logger")
 	if l != null:
-		l.call("write", "info", "audio", "氛围层就绪：%d 场景（音乐+环境双轨，懒加载）" % SCENES.size())
+		l.call("write", "info", "audio", "氛围层就绪：%d 场景（CC0 整曲优先 / 程序化双轨降级）" % SCENES.size())
 
 # ---------------- 对外 API ----------------
 ## 切换场景氛围。同场景重复调用不打断。fade<=0 立即切换（测试/瞬时）。
 func play_ambience(scene: String, fade: float = FADE) -> void:
 	if not SCENES.has(scene):
 		return
-	if scene == _cur and _music != null and _music.playing:
+	var playing_key := _cur
+	var same := scene == playing_key and (
+		(_use_real and _track != null and _track.playing)
+		or (not _use_real and _music != null and _music.playing))
+	if same:
 		return
 	_cur = scene
-	var layers: Dictionary = _layers(scene)
-	if layers.is_empty():
+	var stream: AudioStream = _track_for(scene) if _use_real else null
+	if stream != null:
+		# CC0 真实整曲：停掉程序化双轨，单轨播曲（曲子本身已含完整氛围层）。
+		_real_ok = true
+		_apply(_music, null, -60.0, fade)
+		_apply(_air, null, -60.0, fade)
+		_apply(_track, stream, _track_db if _music_on else -60.0, fade)
+	else:
+		# 降级：无真实素材时回退程序化音乐+环境双轨。
+		_apply(_track, null, -60.0, fade)
+		var layers: Dictionary = _layers(scene)
+		if layers.is_empty():
+			return
+		_apply(_music, layers.get("music"), _music_db if _music_on else -60.0, fade)
+		_apply(_air, layers.get("air"), _air_db if _air_on else -60.0, fade)
+
+## 兜底：正常情况 ogg 设了 loop=true 不会走到这里；若平台 loop 失效，
+## finished 时确保当前场景曲目继续播（不重复加载）。
+func _on_track_finished() -> void:
+	if _cur.is_empty() or not _use_real or _track == null:
 		return
-	_apply(_music, layers.get("music"), _music_db if _music_on else -60.0, fade)
-	_apply(_air, layers.get("air"), _air_db if _air_on else -60.0, fade)
+	_track.play()
 
 func stop_ambience(fade: float = FADE) -> void:
 	_cur = ""
 	_apply(_music, null, -60.0, fade)
 	_apply(_air, null, -60.0, fade)
+	_apply(_track, null, -60.0, fade)
 
 func current_ambience() -> String:
 	return _cur
@@ -102,6 +145,7 @@ func has_ambience(scene: String) -> bool:
 func set_music_enabled(on: bool) -> void:
 	_music_on = on
 	_apply(_music, null, _music_db if on else -60.0, 0.5)
+	_apply(_track, null, _track_db if on else -60.0, 0.5)   # CC0 整曲轨跟随"背景音乐"开关
 
 func set_air_enabled(on: bool) -> void:
 	_air_on = on
@@ -113,14 +157,19 @@ func is_music_enabled() -> bool:
 func is_air_enabled() -> bool:
 	return _air_on
 
-## master 音量 0..1，按 music/air 各自基准换算回 dB。
+## master 音量 0..1，按 music/air/track 各自基准换算回 dB。
 func set_master_volume(v: float) -> void:
 	_master = clampf(v, 0.0, 1.0)
 	_music_db = linear_to_db(clampf(0.45 * _master, 0.0001, 1.0))
 	_air_db = linear_to_db(clampf(0.22 * _master, 0.0001, 1.0))
+	_track_db = linear_to_db(clampf(0.36 * _master, 0.0001, 1.0))
 	if not _cur.is_empty():
-		_apply(_music, null, _music_db if _music_on else -60.0, 0.3)
-		_apply(_air, null, _air_db if _air_on else -60.0, 0.3)
+		var ts: AudioStream = _track_for(_cur) if _use_real else null
+		if ts != null:
+			_apply(_track, null, _track_db if _music_on else -60.0, 0.3)
+		else:
+			_apply(_music, null, _music_db if _music_on else -60.0, 0.3)
+			_apply(_air, null, _air_db if _air_on else -60.0, 0.3)
 
 func get_master_volume() -> float:
 	return _master
@@ -137,10 +186,11 @@ func apply_prefs(p: Dictionary) -> void:
 	if p.has("amb_master"):
 		_master = clampf(float(p["amb_master"]), 0.0, 1.0)
 	set_master_volume(_master)
+	# 用重切保证真实曲目轨/程序化轨的开关与音量按最新偏好生效。
 	if not _cur.is_empty():
-		var layers: Dictionary = _layers(_cur)
-		_apply(_music, layers.get("music"), _music_db if _music_on else -60.0, 0.0)
-		_apply(_air, layers.get("air"), _air_db if _air_on else -60.0, 0.0)
+		var s := _cur
+		_cur = ""
+		play_ambience(s, 0.0)
 
 # ---------------- 路由 / 偏好 ----------------
 func _bind_router() -> void:
@@ -198,6 +248,36 @@ func _apply(p: AudioStreamPlayer, stream: Variant, target_db: float, fade: float
 			p.stop()
 	)
 	tw.tween_property(p, "volume_db", target_db, fade * 0.65)
+
+## v0.120 懒加载 CC0 整曲；加载失败返回 null（触发程序化降级）。
+func _track_for(scene: String) -> AudioStream:
+	if not _tracks.has(scene):
+		var path: String = TRACK_PATHS.get(scene, "")
+		if path.is_empty() or not ResourceLoader.exists(path):
+			_tracks[scene] = null
+		else:
+			var s: AudioStream = load(path) as AudioStream
+			# CC0 曲已做掐头去尾+wrap-crossfade，是可无缝循环的片段；开 loop 避免重播空隙。
+			if s is AudioStreamOggVorbis:
+				(s as AudioStreamOggVorbis).loop = true
+			_tracks[scene] = s   # 失败也缓存 null，避免每帧重试
+	return _tracks.get(scene) as AudioStream
+
+## 供设置界面/测试查询：本会话是否成功启用了 CC0 真实曲目。
+func using_real_tracks() -> bool:
+	return _use_real and _real_ok
+
+func set_use_real_tracks(on: bool) -> void:
+	if _use_real == on:
+		return
+	_use_real = on
+	var s := _cur
+	_cur = ""               # 强制重切
+	if not s.is_empty():
+		play_ambience(s, 0.6)
+
+func is_using_real_setting() -> bool:
+	return _use_real
 
 func _layers(scene: String) -> Dictionary:
 	if _cache.has(scene):
