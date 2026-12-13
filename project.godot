@@ -22,6 +22,7 @@ DialogueBox="*res://scenes/DialogueBox.gd"
 CrashGuard="*res://autoload/CrashGuard.gd"
 FXDirector="*res://autoload/FXDirector.gd"
 AudioDirector="*res://autoload/AudioDirector.gd"
+AmbienceDirector="*res://autoload/AmbienceDirector.gd"
 GardenOfDead="*res://autoload/GardenOfDead.gd"
 
 [rendering]

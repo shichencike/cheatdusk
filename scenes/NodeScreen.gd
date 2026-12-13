@@ -37,6 +37,10 @@ func setup(node_type: String, node_label: String) -> void:
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	# v0.119 氛围层：节点是地图内 overlay，走不到 SceneRouter，显式切 node 氛围；关闭时恢复 map。
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		amb.call("play_ambience", "node", 0.8)
 	_editor = GameState.deck_editor
 	var logger := get_node_or_null("/root/Logger")
 	_events = NodeEvents.new(_editor, GameState.sigil_registry, Callable(), logger)
@@ -799,5 +803,8 @@ func _add_close_button() -> void:
 	_panel.add_child(btn)
 
 func _close() -> void:
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		amb.call("play_ambience", "map", 0.6)   # 回到地图氛围
 	node_finished.emit()
 	queue_free()

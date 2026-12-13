@@ -24,6 +24,12 @@ func load_meta() -> void:
 		"playerName": "",
 		"wagerLevel": 1,          # 黄昏的赌局当前等级（1 起），跟随新游戏解锁
 		"wagerLogsRead": [],      # 已读的黄昏赌局日志 id
+		"audio": {                # v0.119 氛围层偏好（音乐/环境开关 + 总音量）
+			"amb_music": true,
+			"amb_air": true,
+			"amb_master": 0.8,
+			"sfx_enabled": true,
+		},
 	}
 	data = defaults.duplicate()
 	if FileAccess.file_exists(META_PATH):
@@ -84,6 +90,25 @@ func unlock_new_game() -> void:
 	meta_changed.emit("newGameUnlocked", true)
 	meta_changed.emit("playedOnce", true)
 	_log("info", "新游戏已解锁并写入 meta")
+
+## v0.119 音频偏好：氛围层读写 + 一次性音效开关。缺省值兜底防止旧存档缺字段。
+func get_audio_prefs() -> Dictionary:
+	var p: Dictionary = data.get("audio", {})
+	if not p is Dictionary:
+		p = {}
+	var out := {"amb_music": true, "amb_air": true, "amb_master": 0.8, "sfx_enabled": true}
+	for k in out.keys():
+		if p.has(k):
+			out[k] = p[k]
+	return out
+
+func set_audio_prefs(p: Dictionary) -> void:
+	var cur: Dictionary = get_audio_prefs()
+	for k in p.keys():
+		cur[k] = p[k]
+	data["audio"] = cur
+	save_meta()
+	meta_changed.emit("audio", cur)
 
 ## 仅测试用：重置解锁状态。
 func reset_for_test() -> void:

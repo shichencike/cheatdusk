@@ -47,6 +47,10 @@ func _ready() -> void:
 	_build_drag_flame()
 	_relayout()
 	get_viewport().size_changed.connect(_relayout)
+	# v0.119 氛围层：标题是首个场景，SceneRouter 初始不发 navigated，这里主动起 menu 氛围。
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		amb.call("play_ambience", "menu", 2.0)   # 首帧慢入，避免开局突兀
 	EventBus.emit_log(0, "StartScreen ready, unlocked=%s" % str(MetaStore.is_new_game_unlocked()))
 
 func _build_drag_flame() -> void:

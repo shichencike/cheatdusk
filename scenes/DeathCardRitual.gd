@@ -45,6 +45,11 @@ func setup(deck_cards: Array, player_name: String = "") -> void:
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	# v0.119 氛围层：死亡仪式是地图/教程战内 overlay，显式切 ritual 空灵氛围；
+	# 成卡后父场景 replace("start") 会经 SceneRouter 自动切回 menu，无需手动还原。
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		amb.call("play_ambience", "ritual", 1.0)
 
 # ---------- 三选一 UI ----------
 func _clear_ui() -> void:

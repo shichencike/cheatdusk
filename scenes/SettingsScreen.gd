@@ -22,6 +22,8 @@ func _ready() -> void:
 	import_btn.pressed.connect(_on_import)
 	_panel.add_child(import_btn)
 
+	_build_audio_section()
+
 	var fxlab := UIFactory.button("特效实验室（FX Lab）")
 	fxlab.name = "FXLabButton"
 	fxlab.pressed.connect(func(): SceneRouter.navigate("fxlab"))
@@ -47,6 +49,101 @@ func _ready() -> void:
 	_file_dialog.filters = PackedStringArray(["*.json ; JSON 存档"])
 	add_child(_file_dialog)
 	_file_dialog.file_selected.connect(_on_file_selected)
+
+# ---------- v0.119 音频设置 ----------
+var _audio_groups: Dictionary = {}   # key -> {"buttons":{}, "row":Control}
+var _volume_slider: HSlider = null
+
+func _build_audio_section() -> void:
+	_panel.add_child(UIFactory.body_text("音频（原创程序化合成，无外部素材）"))
+	var prefs: Dictionary = {}
+	var meta := get_node_or_null("/root/MetaStore")
+	if meta != null and meta.has_method("get_audio_prefs"):
+		prefs = meta.call("get_audio_prefs")
+
+	# 三个开关：背景音乐 / 环境音 / 操作音效
+	var rows: Array = [
+		["amb_music", "背景音乐", bool(prefs.get("amb_music", true))],
+		["amb_air", "环境音", bool(prefs.get("amb_air", true))],
+		["sfx_enabled", "操作音效", bool(prefs.get("sfx_enabled", true))],
+	]
+	for spec in rows:
+		var key: String = String(spec[0])
+		var val: bool = bool(spec[2])
+		var grp: Array = UIFactory.choice_group(["on", "off"], {"on": "开", "off": "关"}, "on" if val else "off")
+		var row: Control = grp[0]
+		var buttons: Dictionary = grp[1]
+		row.name = "Audio_%s" % key
+		# 标签放左侧
+		var row_hb := HBoxContainer.new()
+		row_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		var lbl := UIFactory.body_text(String(spec[1]))
+		lbl.custom_minimum_size = Vector2(120, 0)
+		row_hb.add_child(lbl)
+		row_hb.add_child(row)
+		_panel.add_child(row_hb)
+		UIFactory.mark_selected(buttons, "on" if val else "off")
+		_audio_groups[key] = {"buttons": buttons, "row": row_hb, "selected": "on" if val else "off"}
+		for bv in buttons.keys():
+			buttons[bv].pressed.connect(func(): _on_audio_toggle(key, bv == "on"))
+
+	# 音量滑块
+	var vol_hb := HBoxContainer.new()
+	vol_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	var vol_lbl := UIFactory.body_text("总音量")
+	vol_lbl.custom_minimum_size = Vector2(120, 0)
+	vol_hb.add_child(vol_lbl)
+	_volume_slider = HSlider.new()
+	_volume_slider.name = "VolumeSlider"
+	_volume_slider.min_value = 0.0
+	_volume_slider.max_value = 1.0
+	_volume_slider.step = 0.05
+	_volume_slider.value = float(prefs.get("amb_master", 0.8))
+	_volume_slider.custom_minimum_size = Vector2(280, 40)
+	vol_hb.add_child(_volume_slider)
+	_panel.add_child(vol_hb)
+	_volume_slider.value_changed.connect(_on_volume_changed)
+
+func _on_audio_toggle(key: String, on: bool) -> void:
+	var grp: Dictionary = _audio_groups.get(key, {})
+	if not grp.is_empty():
+		grp["selected"] = "on" if on else "off"
+		UIFactory.mark_selected(grp.get("buttons", {}), grp["selected"])
+	# 应用到运行时
+	if key == "amb_music":
+		var amb := get_node_or_null("/root/AmbienceDirector")
+		if amb != null and amb.has_method("set_music_enabled"):
+			amb.call("set_music_enabled", on)
+	elif key == "amb_air":
+		var amb := get_node_or_null("/root/AmbienceDirector")
+		if amb != null and amb.has_method("set_air_enabled"):
+			amb.call("set_air_enabled", on)
+	elif key == "sfx_enabled":
+		var sfx := get_node_or_null("/root/AudioDirector")
+		if sfx != null and sfx.has_method("set_enabled"):
+			sfx.call("set_enabled", on)
+	_save_audio_prefs()
+
+func _on_volume_changed(v: float) -> void:
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("set_master_volume"):
+		amb.call("set_master_volume", v)
+	var sfx := get_node_or_null("/root/AudioDirector")
+	if sfx != null and sfx.has_method("set_master_volume"):
+		sfx.call("set_master_volume", v)
+	_save_audio_prefs()
+
+func _save_audio_prefs() -> void:
+	var meta := get_node_or_null("/root/MetaStore")
+	if meta == null or not meta.has_method("set_audio_prefs"):
+		return
+	var p := {"sfx_enabled": true, "amb_master": 0.8}
+	for key in _audio_groups.keys():
+		var grp: Dictionary = _audio_groups[key]
+		p[key] = String(grp.get("selected", "on")) == "on"
+	if _volume_slider != null:
+		p["amb_master"] = _volume_slider.value
+	meta.call("set_audio_prefs", p)
 
 func _on_export() -> void:
 	var save := get_node_or_null("/root/SaveStore")
