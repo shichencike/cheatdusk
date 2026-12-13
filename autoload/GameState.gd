@@ -18,6 +18,12 @@ var run_candles: int = -1
 ## 空字典表示尚未摇（教学战在地图之前，此时为空）；由 roll_map_weather 填充。
 var map_weather: Dictionary = {}
 
+## v0.124 消耗品背包（跨战斗持久）——只放"用一次就没了"的物件道具
+## （存钱罐/剪刀/沙漏/搜牌镜；锤子是常驻工具，不进此背包）。
+## 背包客节点"三选一→打印图纸→焚炉"入手；每场战斗据此装配，用完从本局永久扣除。
+## 与卡牌背包(DeckEditor.collection)是两个独立系统：这里存道具 id，那里存 CardInstance。
+var run_items: Array = []
+
 # 当前局面的牌组与背包（单一牌组20 + 背包60）。begin_run 时按流派生成。
 var deck_editor: DeckEditor = null
 var _starter: StarterDeck = StarterDeck.new()
@@ -55,6 +61,7 @@ func reset_run() -> void:
 	run_mode = ""
 	chapter_index = 0
 	map_weather = {}
+	run_items = []
 	deck_editor = null
 	run_candles = -1
 	wager = WagerRun.new()
@@ -67,6 +74,7 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	difficulty = diff
 	side_deck = side
 	chapter_index = 0
+	run_items = []   # v0.124 每局消耗品背包从空开始，靠背包客节点获取
 	# v0.109 本局蜡烛初值：普通 2 支，「独烛」加注压到 1 支（GameState.effect 读加注）。
 	run_candles = maxi(1, int(wager.get_effect("candles", 2)))
 	# 按流派+难度生成起手牌组（奖励区分：难度越高稀有卡越少）
@@ -129,6 +137,47 @@ func current_candles() -> int:
 func lose_candle() -> int:
 	run_candles = maxi(0, current_candles() - 1)
 	return run_candles
+
+# ---------- v0.124 消耗品背包（跨战斗持久） ----------
+##  backpack 只收"用一次就没"的物件道具；锤子是常驻工具，拒绝入包。
+func is_consumable_item(id: String) -> bool:
+	return ItemCatalog.has(id) and String(ItemCatalog.by_id(id).get("usage", "")) == "once"
+
+## 入手一件消耗品（背包客节点焚炉后调用）。返回是否新入手；常驻工具/未知 id 拒绝。
+func grant_item(id: String) -> bool:
+	if not is_consumable_item(id) or run_items.has(id):
+		return false
+	run_items.append(String(id))
+	return true
+
+func has_item(id: String) -> bool:
+	return run_items.has(id)
+
+func item_ids() -> Array:
+	return run_items.duplicate()
+
+## 战斗结束按 Battle 的实际使用账本扣减：用到的消耗品从持久背包永久移除。
+## used: Array[String]（本场用掉的消耗品 id）。返回真正被移除的 id 列表。
+func consume_items(used: Array) -> Array:
+	var removed: Array = []
+	for id in used:
+		var sid := String(id)
+		if run_items.has(sid):
+			run_items.erase(sid)
+			removed.append(sid)
+	return removed
+
+func items_save_data() -> Array:
+	return run_items.duplicate()
+
+func restore_items(data: Variant) -> void:
+	if typeof(data) != TYPE_ARRAY:
+		return
+	run_items = []
+	for v in (data as Array):
+		var sid := String(v)
+		if is_consumable_item(sid) and not run_items.has(sid):
+			run_items.append(sid)
 
 func return_to_menu() -> void:
 	## 通关/退出统一回主菜单，并清空局面。

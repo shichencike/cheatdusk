@@ -60,6 +60,8 @@ func _ready() -> void:
 			_build_event()
 		"graveyard":
 			_build_graveyard()
+		"packrat":
+			_build_packrat()
 		_:
 			_build_event()
 
@@ -499,6 +501,95 @@ func _legacy_event() -> void:
 	_say(String(r["text"]))
 	if _fx != null:
 		_fx.call("pulse", self, "toastIn")
+	_add_close_button()
+
+## v0.124 背包客补给节点 —— 全息3D打印机 + 黄昏焚炉的道具获取流程。
+## 原作背包客给道具的动画朴素；本作改为：三选一 → 打印图纸 → 黄昏把图纸投入焚炉
+## → 灰烬里实体道具浮现入手。内核是"图纸=设计，焚炉=赋灵"（呼应诸神黄昏焚尽重生母题）。
+var _packrat_choices: Array = []
+var _packrat_busy: bool = false
+
+func _build_packrat() -> void:
+	_head("背包客 · 全息工坊", "黄昏支起一台会发光的机器：先挑一件，它会把图纸印出来，再由我把图纸丢进火里。")
+	_add_message()
+	_say("黄昏：挑一个。图纸是死的，火才是活的——烧过一遍，它才是你的。")
+	# 三选一候选（从 4 件消耗品抽 3，不重复）；已在背包里的也列出但会提示。
+	_packrat_choices = ItemCatalog.roll_three_consumables()
+	if _packrat_choices.is_empty():
+		_say("背包客收起了机器：没有可打印的图纸了。")
+		_add_close_button()
+		return
+	for i in range(_packrat_choices.size()):
+		var iid := String(_packrat_choices[i])
+		var def := ItemCatalog.by_id(iid)
+		var owned := "（背包已有）" if GameState.has_item(iid) else ""
+		var label := "%s · %s%s" % [String(def.get("name", iid)), String(def.get("desc", "")), owned]
+		var btn := UIFactory.button(label)
+		btn.custom_minimum_size = Vector2(0, 52)
+		btn.pressed.connect(_on_packrat_pick.bind(i))
+		_panel.add_child(btn)
+	var skip := UIFactory.button("不做了，离开")
+	skip.pressed.connect(_close)
+	_panel.add_child(skip)
+
+func _on_packrat_pick(index: int) -> void:
+	if _packrat_busy or index < 0 or index >= _packrat_choices.size():
+		return
+	_packrat_busy = true
+	var iid := String(_packrat_choices[index])
+	var def := ItemCatalog.by_id(iid)
+	var nm := String(def.get("name", iid))
+	_clear_panel()
+	_head("打印图纸", "全息打印机正在把【%s】的设计印成图纸……" % nm)
+	_add_message()
+	_say("打印头落下，青色扫描光走了一遍——一张发光的图纸浮在半空。")
+	# 第一段演出：打印图纸（3D 全息打印机 + 机械/清鸣音效）
+	if _stage3d != null and _stage3d.has_method("play_print_blueprint"):
+		_stage3d.call("play_print_blueprint")
+	_sfx("cremation_ignite", 0.0)
+	_sfx("cremation_reveal", 0.35)
+	if _fx != null:
+		_fx.call("pulse", self, "haloPulse")
+	# 演出走完（headless 也走 timer，仅延时无视觉），再进入焚炉段。
+	await get_tree().create_timer(0.9).timeout
+	if not is_instance_valid(self):
+		return
+	_blueprint_to_furnace(iid, nm)
+
+## 焚炉段：黄昏接过图纸投入火中 → 四段音效签名 + 灰烬里道具浮现 → 结算入手。
+func _blueprint_to_furnace(iid: String, nm: String) -> void:
+	_clear_panel()
+	_head("黄昏 · 焚图赋灵", "黄昏接过图纸，抬手投进焚炉。")
+	_add_message()
+	_say("黄昏：纸上的东西还没有命。火烧过，它才活过来。")
+	if _stage3d != null and _stage3d.has_method("play_blueprint_burn"):
+		_stage3d.call("play_blueprint_burn")
+	# 四段音效签名（与造卡仪式同源，仪式感一致）
+	_sfx("cremation_ignite", 0.0)
+	_sfx("cremation_crackle", 0.22)
+	_sfx("cremation_ash", 0.5)
+	_sfx("cremation_reveal", 0.8)
+	# 逻辑结算（不依赖演出是否播完，headless 直接可测）
+	var r: Dictionary = _events.grant_blueprint_item(iid, GameState)
+	# 道具从灰烬浮现的 2D 视觉（复用面板，展示图标色块 + 名字 + 描述）
+	await get_tree().create_timer(0.9).timeout
+	if not is_instance_valid(self):
+		return
+	_clear_panel()
+	_head("焚炉 · 实体浮现", "灰烬里浮出一件实物 —— 它现在是你的了。")
+	_add_message()
+	var color_hex := String(r.get("color", "b8943f"))
+	var swatch := ColorRect.new()
+	swatch.color = Color(color_hex)
+	swatch.custom_minimum_size = Vector2(56, 56)
+	_panel.add_child(swatch)
+	if bool(r.get("ok")):
+		_say("【%s】从火里浮出，落入背包。这件东西用一次就没了——省着点用。" % nm)
+		if _fx != null:
+			_fx.call("pulse", self, "flameBurst")
+	else:
+		_say("火烧过了，但%s没能成形：%s" % [nm, String(r.get("reason", "未知原因"))])
+	_packrat_busy = false
 	_add_close_button()
 
 ## v0.109 墓园节点：从累积的死亡卡中抽三张、三选一召回一位先人（致敬原作"三选一"结构）。

@@ -526,6 +526,8 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 		"scale": initial_scale, "player_candles": candles,
 		"hand_target": maxi(1, hand_size), "start_bone": start_bone,
 		"energy_cap_delta": energy_cap_delta,
+		# v0.124 消耗品：从本局持久背包装配（锤子仍走 hammer_enabled，常驻）。
+		"item_ids": GameState.item_ids(),
 	}
 	var b := Battle.new(opts)
 	b.setup_first_turn()
@@ -572,6 +574,12 @@ func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
 	if is_instance_valid(scr):
 		var b: Battle = scr.get("battle") as Battle
 		if b != null:
+			# v0.124 消耗品：本场用掉的物件道具从持久背包永久移除（用一次就没了）。
+			var spent: Array = b.call("consumed_items")
+			if not spent.is_empty():
+				var removed: Array = GameState.consume_items(spent)
+				for iid in removed:
+					_log_map("消耗品用尽：%s 从背包永久移除" % ItemCatalog.display_name(String(iid)))
 			var report: Dictionary = b.call("deathcard_wear_report")
 			if not report.is_empty() and GameState.deck_editor != null:
 				var wr: Dictionary = DeathCardWear.apply_report(GameState.deck_editor.deck.cards, report)
@@ -731,6 +739,7 @@ func _save_progress(node_id: String) -> void:
 		"map": _map.serialize(),
 		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
+		"run_items": GameState.items_save_data(),  # v0.124 消耗品背包随档往返
 		"deck": loadout.get("deck", []),
 		"collection": loadout.get("collection", []),
 	}
@@ -757,6 +766,9 @@ func _restore_progress() -> void:
 	var weather_data: Variant = st.get("map_weather", null)
 	if typeof(weather_data) == TYPE_DICTIONARY and not (weather_data as Dictionary).is_empty():
 		GameState.map_weather = weather_data as Dictionary
+	# v0.124 恢复消耗品背包（旧档无此字段则保持空）
+	if st.has("run_items"):
+		GameState.restore_items(st.get("run_items", []))
 	# 用存档里可能的牌组覆盖（读档入口已恢复过一次，这里兜底一致）
 	if st.has("deck") or st.has("collection"):
 		GameState.deck_editor = DeckEditor.from_save({

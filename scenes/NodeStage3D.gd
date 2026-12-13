@@ -123,6 +123,9 @@ func set_node_type(type: String) -> void:
 		"graveyard":
 			# v0.109：墓园 = 召回先人之卡，同一座焚尽重生之火
 			_device = Factory.make_crematorium(self, at, 1.25)
+		"packrat":
+			# v0.124：背包客 = 全息3D打印机（左打印图纸）+ 焚炉（右焚图纸出道具）
+			_device = Factory.make_holo_printer(self, at, 1.2)
 		_:
 			_device = Factory.make_book(self, at, 1.6)
 	if _device != null and _device.has_meta("plaque"):
@@ -290,6 +293,115 @@ func play_cremation(deposited: bool) -> void:
 				p.visible = false
 		)
 
+## v0.124 全息打印·第一段：打印头下移 + 扫描光幕自上而下扫过 + 蓝图从无到有显形。
+## 视觉上"打印出一张图纸"，供 NodeScreen 在选好道具后调用。
+func play_print_blueprint() -> void:
+	if _device == null or _device_type != "packrat":
+		return
+	var pillars: Array = _device.get_meta("pillars") as Array if _device.has_meta("pillars") else []
+	var head: Node3D = _device.get_meta("print_head") as Node3D if _device.has_meta("print_head") else null
+	var blueprint: Node3D = _device.get_meta("blueprint") as Node3D if _device.has_meta("blueprint") else null
+	var scan: MeshInstance3D = _device.get_meta("scan_plane") as MeshInstance3D if _device.has_meta("scan_plane") else null
+	# 扫描柱依次点亮（打印启动）
+	for i in range(pillars.size()):
+		var p := pillars[i] as MeshInstance3D
+		if p == null:
+			continue
+		var twp := _mk_tween()
+		twp.tween_interval(float(i) * 0.06)
+		twp.tween_property(p, "scale", Vector3(1.0, 1.15, 1.0), 0.12)
+		twp.tween_property(p, "scale", Vector3.ONE, 0.30)
+	# 打印头下移再抬起
+	if head != null:
+		var home_y := head.position.y
+		var tw := _mk_tween()
+		tw.tween_property(head, "position:y", home_y - 0.55 * 1.2, 0.42).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(head, "position:y", home_y, 0.34).set_trans(Tween.TRANS_BACK)
+	# 扫描光幕从上到下扫过（一次性下扫）
+	if scan != null:
+		var scan_home := scan.position.y
+		scan.visible = true
+		var tws := _mk_tween()
+		scan.position.y = scan_home + 0.85
+		tws.tween_property(scan, "position:y", scan_home - 0.70, 0.55).set_trans(Tween.TRANS_QUAD)
+		tws.tween_callback(func():
+			if is_instance_valid(scan):
+				scan.visible = false
+				scan.position.y = scan_home
+		)
+	# 蓝图在扫描到中点时显形放大（"图纸打印完成"）
+	if blueprint != null:
+		blueprint.visible = true
+		blueprint.scale = Vector3(0.2, 0.2, 0.2)
+		var twb := _mk_tween()
+		twb.tween_interval(0.28)
+		twb.tween_property(blueprint, "scale", Vector3(1.06, 1.06, 1.06), 0.30).set_trans(Tween.TRANS_BACK)
+		twb.tween_property(blueprint, "scale", Vector3.ONE, 0.16)
+
+## v0.124 全息打印·第二段：黄昏把图纸投入焚炉 → 火舌窜起、图纸焚毁 → 灰烬里道具实体浮现。
+func play_blueprint_burn() -> void:
+	if _device == null or _device_type != "packrat":
+		return
+	var fly_bp: MeshInstance3D = _device.get_meta("flying_blueprint") as MeshInstance3D if _device.has_meta("flying_blueprint") else null
+	var blueprint: Node3D = _device.get_meta("blueprint") as Node3D if _device.has_meta("blueprint") else null
+	var furnace: Node3D = _device.get_meta("furnace") as Node3D if _device.has_meta("furnace") else null
+	var flames: Array = _device.get_meta("furnace_flames") as Array if _device.has_meta("furnace_flames") else []
+	var ash: Array = _device.get_meta("furnace_ash") as Array if _device.has_meta("furnace_ash") else []
+	var glow: MeshInstance3D = _device.get_meta("furnace_glow") as MeshInstance3D if _device.has_meta("furnace_glow") else null
+	# 打印台蓝图消失，"飞行蓝图"从打印台飞向焚炉上方
+	if blueprint != null:
+		blueprint.visible = false
+	if fly_bp != null:
+		fly_bp.visible = true
+		var from := fly_bp.position
+		var to := Vector3(1.05 * 1.2, 1.05 * 1.2, -0.15 * 1.2)
+		var twf := _mk_tween()
+		twf.tween_property(fly_bp, "position", to, 0.55).set_trans(Tween.TRANS_QUAD)
+		twf.tween_property(fly_bp, "position:y", to.y - 0.55, 0.30)   # 投入炉中
+		twf.tween_property(fly_bp, "scale", Vector3(0.1, 0.1, 0.1), 0.28)
+		twf.tween_callback(func():
+			if is_instance_valid(fly_bp):
+				fly_bp.visible = false
+				fly_bp.position = from
+				fly_bp.scale = Vector3.ONE
+		)
+	# 炉膛爆亮 + 火舌窜起
+	if glow != null:
+		var tg := _mk_tween()
+		tg.tween_interval(0.5)
+		tg.tween_property(glow, "scale", Vector3(1.4, 1.0, 1.4), 0.10)
+		tg.tween_property(glow, "scale", Vector3.ONE, 0.5)
+	for i in range(flames.size()):
+		var f := flames[i] as Node3D
+		if f == null:
+			continue
+		var home := f.position
+		var tw := _mk_tween()
+		tw.tween_interval(0.5 + float(i) * 0.04)
+		f.visible = true
+		f.scale = Vector3(0.3, 0.4, 0.3)
+		tw.tween_property(f, "scale", Vector3(1.0, 1.3, 1.0), 0.18).set_trans(Tween.TRANS_BACK)
+		tw.tween_property(f, "scale", Vector3(0.6, 0.4, 0.6), 0.4)
+		tw.tween_callback(func():
+			if is_instance_valid(f):
+				f.visible = false
+		)
+	# 灰烬升腾（道具将从中浮现）
+	for i in range(ash.size()):
+		var p := ash[i] as MeshInstance3D
+		if p == null:
+			continue
+		var ph: Vector3 = p.position
+		p.visible = true
+		var twp := _mk_tween()
+		twp.tween_interval(0.55 + float(i) * 0.03)
+		twp.tween_property(p, "position", ph + Vector3(0, 0.9, 0), 0.55)
+		twp.tween_callback(func():
+			if is_instance_valid(p):
+				p.visible = false
+				p.position = ph
+		)
+
 func reset_plaque() -> void:
 	if _plaque == null:
 		return
@@ -307,6 +419,7 @@ func scene_report() -> Dictionary:
 		"has_3d_wheel": (_device_type == "steam_room" or _device_type == "campfire") and _device != null and _device.has_meta("wheel"),
 		"has_3d_circle": _device_type == "magic_circle" and _device != null and _device.has_meta("rings"),
 		"has_3d_crematorium": (_device_type == "merchant" or _device_type == "event" or _device_type == "graveyard") and _device != null and _device.has_meta("flames"),
+		"has_3d_holo_printer": _device_type == "packrat" and _device != null and _device.has_meta("blueprint") and _device.has_meta("furnace_flames"),
 		"has_plaque": _plaque != null,
 	}
 

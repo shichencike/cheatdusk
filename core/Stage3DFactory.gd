@@ -968,3 +968,127 @@ static func make_crematorium(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.0
 	root.set_meta("ash", ash)
 	root.set_meta("plaque", plaque)
 	return root
+
+## v0.124 全息 3D 打印机 + 焚炉一体装置（背包客补给节点）。
+## 左：打印台（青色发光网格蓝图 + 四角扫描柱 + 顶部打印头）——选好道具后"打印图纸"。
+## 右：小焚炉（复用焚炉语汇：暗炭盆 + 火舌 + 灰烬）——黄昏把图纸投入火中，实体道具浮出。
+## 全部程序化低模，不用任何原作素材；meta 暴露给 NodeStage3D 做两段演出。
+static func make_holo_printer(parent: Node3D, at: Vector3 = Vector3(0.0, 0.0, 0.0), s: float = 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "HoloPrinter3D"
+	root.position = at
+	parent.add_child(root)
+
+	# ---- 左：全息打印台 ----
+	var pad := Node3D.new()
+	pad.name = "PrintPad"
+	pad.position = Vector3(-0.75 * s, 0.0, 0.0)
+	root.add_child(pad)
+	# 底座（暗铜八角）
+	make_cylinder(pad, Vector3(0, 0.14 * s, 0), 1.05 * s, 0.28 * s, Color("1b1712"), Color(0, 0, 0, 0), 8)
+	make_cylinder(pad, Vector3(0, 0.30 * s, 0), 0.90 * s, 0.06 * s, Color("4a3c1e"), Color(0, 0, 0, 0), 8)
+	# 打印平台玻璃面（青色薄发光，暗示全息投影底座）
+	var glass := make_box(pad, Vector3(0, 0.34 * s, 0), Vector3(1.5 * s, 0.04 * s, 1.5 * s),
+		Color("0a1c1e"), Color("1f7a86", 0.18))
+	glass.name = "PrintGlass"
+	# 四角扫描柱（青色发光细柱，打印时自下而上扫描）
+	var pillars: Array = []
+	for k in range(4):
+		var sx: float = (0.62 if k % 2 == 0 else -0.62) * s
+		var sz: float = (0.62 if k < 2 else -0.62) * s
+		var pil := make_cylinder(pad, Vector3(sx, 0.85 * s, sz), 0.035 * s, 1.0 * s,
+			Color("123036"), Color("2ea6b6", 0.55), 8)
+		pil.name = "ScanPillar"
+		pillars.append(pil)
+	# 顶部打印头（横梁 + 中央喷头，打印时下移）
+	var head := Node3D.new()
+	head.name = "PrintHead"
+	head.position = Vector3(0, 1.42 * s, 0)
+	pad.add_child(head)
+	make_box(head, Vector3(0, 0, 0), Vector3(1.5 * s, 0.10 * s, 0.14 * s), Color("2a2620"))
+	var nozzle := make_cone(head, Vector3(0, -0.12 * s, 0), 0.10 * s, 0.22 * s,
+		Color("173c42"), Color("35c2d4", 0.6), 8)
+	nozzle.rotation.z = PI   # 尖端朝下
+	nozzle.name = "Nozzle"
+	# 悬浮蓝图平板（半透明青色网格，默认隐藏——"图纸"打印出来才显形）
+	var blueprint := Node3D.new()
+	blueprint.name = "Blueprint"
+	blueprint.position = Vector3(0, 0.95 * s, 0)
+	blueprint.rotation.x = -0.35
+	pad.add_child(blueprint)
+	var bp_base := make_box(blueprint, Vector3(0, 0, 0), Vector3(0.92 * s, 0.02 * s, 1.16 * s),
+		Color("0c2428"), Color("2fb8c9", 0.30))
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color("123a40", 0.42)
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.emission_enabled = true
+	bm.emission = Color("2fb8c9", 0.22)
+	bm.emission_energy_multiplier = 1.3
+	bp_base.material_override = bm
+	# 蓝图上的"线稿"：几道细亮条，模拟图纸内容（道具轮廓的抽象）
+	for k in range(4):
+		var ln := make_box(blueprint, Vector3((float(k) - 1.5) * 0.20 * s, 0.02 * s, 0),
+			Vector3(0.05 * s, 0.01 * s, (0.6 + 0.12 * float(k % 2)) * s),
+			Color("0a1a1c"), Color("4fe0ef", 0.5))
+		ln.name = "BlueprintLine"
+	blueprint.visible = false
+	# 扫描光幕（一张竖直青色薄片，打印时自上而下扫过蓝图）
+	var scan := make_box(pad, Vector3(0, 1.30 * s, 0), Vector3(1.4 * s, 0.02 * s, 1.4 * s),
+		Color("1a5a64"), Color("6ff0ff", 0.55))
+	scan.name = "ScanPlane"
+	scan.visible = false
+
+	# ---- 右：小焚炉（黄昏焚图纸处，复用焚炉视觉语汇） ----
+	var furnace := Node3D.new()
+	furnace.name = "BlueprintFurnace"
+	furnace.position = Vector3(1.05 * s, 0.0, -0.15 * s)
+	furnace.scale = Vector3(0.72, 0.72, 0.72)
+	root.add_child(furnace)
+	make_cylinder(furnace, Vector3(0, 0.16 * s, 0), 1.10 * s, 0.30 * s, Color("1c1610"), Color(0, 0, 0, 0), 8)
+	var crucible := make_cylinder(furnace, Vector3(0, 0.34 * s, 0), 0.80 * s, 0.12 * s,
+		Color("100604"), Color("3a0f04", 0.06), 12)
+	crucible.name = "FurnaceGlow"
+	var flames: Array = []
+	for k in range(5):
+		var ang: float = TAU * float(k) / 5.0 + 0.2
+		var tongue := Node3D.new()
+		tongue.name = "FurnaceFlame"
+		tongue.position = Vector3(cos(ang) * 0.34 * s, 0.42 * s, sin(ang) * 0.34 * s)
+		furnace.add_child(tongue)
+		make_cone(tongue, Vector3(0, 0.40 * s, 0), 0.15 * s, 0.90 * s,
+			Color("8a1e06"), Color("ffae34", 0.5), 5)
+		tongue.visible = false
+		flames.append(tongue)
+	var ash: Array = []
+	for k in range(6):
+		var ang2: float = TAU * float(k) / 6.0
+		var p := make_sphere(furnace, Vector3(cos(ang2) * 0.3 * s, 0.44 * s, sin(ang2) * 0.3 * s),
+			0.05 * s, Color("6a6258"), Color("4a4238", 0.08))
+		p.visible = false
+		ash.append(p)
+	var fire_light := OmniLight3D.new()
+	fire_light.light_color = Color("d84818")
+	fire_light.light_energy = 0.45
+	fire_light.omni_range = 3.2 * s
+	fire_light.shadow_enabled = false
+	fire_light.light_bake_mode = Light3D.BAKE_STATIC
+	fire_light.position = Vector3(0, 0.7 * s, 0)
+	fire_light.name = "FurnaceLight"
+	furnace.add_child(fire_light)
+
+	# 焚炉上方：等待投炉的蓝图副本（打印完成后从打印台"飞"过来，焚毁后道具浮现）
+	var fly_bp := make_box(root, Vector3(-0.75 * s, 1.0 * s, 0), Vector3(0.5 * s, 0.02 * s, 0.62 * s),
+		Color("0c2428"), Color("4fe0ef", 0.4))
+	fly_bp.name = "FlyingBlueprint"
+	fly_bp.visible = false
+
+	root.set_meta("pillars", pillars)
+	root.set_meta("print_head", head)
+	root.set_meta("blueprint", blueprint)
+	root.set_meta("scan_plane", scan)
+	root.set_meta("furnace", furnace)
+	root.set_meta("furnace_flames", flames)
+	root.set_meta("furnace_ash", ash)
+	root.set_meta("furnace_glow", crucible)
+	root.set_meta("flying_blueprint", fly_bp)
+	return root

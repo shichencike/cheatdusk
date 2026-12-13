@@ -263,6 +263,37 @@ func can_cremate() -> bool:
 				return true
 	return false
 
+## v0.124 背包客补给：图纸经焚炉实体化后入手一件消耗品。
+## items_api 为 GameState 节点（调用 grant_item），注入以便 headless 单测；
+## 不重复授予（背包已有则 granted=false，UI 走保底提示）。账本记录取证。
+var blueprint_ledger: Array = []
+
+func grant_blueprint_item(item_id: String, items_api: Node = null) -> Dictionary:
+	var def := ItemCatalog.by_id(item_id)
+	if def.is_empty():
+		return {"ok": false, "reason": "未知道具图纸"}
+	var target := items_api
+	if target == null:
+		target = Engine.get_main_loop().root.get_node_or_null("GameState")
+	var granted := false
+	if target != null and target.has_method("grant_item"):
+		granted = bool(target.call("grant_item", item_id))
+	# 账本：不可重复解读为"打印次数 = 入手次数"，仅记仪式尝试与结果。
+	var record := {
+		"seq": blueprint_ledger.size() + 1,
+		"item_id": item_id, "item_name": String(def.get("name", item_id)),
+		"granted": granted,
+	}
+	blueprint_ledger.append(record)
+	_log("info", "全息打印·焚炉实体化：图纸【%s】%s（第 %d 次）" % [
+		String(record["item_name"]), "已入手" if granted else "背包已持有或未授予", int(record["seq"])])
+	return {
+		"ok": granted, "item_id": item_id, "item_name": String(def.get("name", item_id)),
+		"icon": String(def.get("icon", "")), "color": String(def.get("color", "")),
+		"desc": String(def.get("desc", "")), "seq": int(record["seq"]),
+		"reason": "" if granted else "背包里已有这件，或未能入手",
+	}
+
 func _pick_reward_id(side: String) -> String:
 	match side:
 		"fuel": return "fuel_rare"

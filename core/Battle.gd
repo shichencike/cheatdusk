@@ -1127,6 +1127,18 @@ func use_death_card(target_eid: String) -> void:
 	if target != null:
 		damage_creature(target, dmg, "targeted")
 
+## v0.124：本场真正用掉的消耗品 id（usage=once 且 used_total>0；锤子 per_turn 不算）。
+## 战斗结束由 MapScreen 据此从 GameState 持久背包永久扣除——"用一次就没了"。
+func consumed_items() -> Array:
+	var out: Array = []
+	for id in items.held_ids():
+		var sid := String(id)
+		if String(ItemCatalog.by_id(sid).get("usage", "")) != "once":
+			continue
+		if items.used_total(sid) > 0:
+			out.append(sid)
+	return out
+
 # ---- v0.118 物件道具统一派发 ----
 ## UI 点桌上实体道具 → 调本入口。arg 语义按 id 不同：
 ##   bank/hourglass：忽略；scissors：目标 eid；mirror：牌组下标 int。

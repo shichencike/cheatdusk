@@ -294,6 +294,9 @@ func _do_continue() -> void:
 				"deck": st.get("deck", []),
 				"collection": st.get("collection", []),
 			})
+		# v0.124 恢复消耗品背包（旧档无字段则保持 begin_run 的空背包）
+		if st.has("run_items"):
+			GameState.restore_items(st.get("run_items", []))
 		_show_toast("已读取存档")
 	else:
 		# 教学战：锁普通难度、燃料流派，写 legacy 存档（含按流派发放的起手牌组）

@@ -77,3 +77,24 @@ static func short_name(id: String) -> String:
 
 static func color(id: String) -> Color:
 	return Color(String(by_id(id).get("color", "b8943f")))
+
+## v0.124 消耗品 id 全集（usage=once，用一次就没；锤子 per_turn 常驻不含）。
+static func consumable_ids() -> Array:
+	var out: Array = []
+	for d in all():
+		if String(d.get("usage", "")) == "once":
+			out.append(String(d.get("id", "")))
+	return out
+
+## 背包客节点三选一候选：从消耗品池抽至多 3 件（不重复）。
+## rng 为 Callable(float)->float，注入以便确定性测试；空 callable 用 randf。
+static func roll_three_consumables(rng: Callable = Callable()) -> Array:
+	var pool: Array = consumable_ids()
+	var out: Array = []
+	var n := mini(3, pool.size())
+	while out.size() < n and not pool.is_empty():
+		var r: float = float(rng.call()) if rng.is_valid() else randf()
+		var idx := int(clampf(r, 0.0, 0.9999999) * float(pool.size()))
+		out.append(pool[idx])
+		pool.remove_at(idx)
+	return out
