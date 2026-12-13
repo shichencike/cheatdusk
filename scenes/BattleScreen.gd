@@ -290,6 +290,11 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			# v0.90 全局死亡动画；敲铃回放期间由回放自己的碎裂演出负责，不重复画。
 			if not _replaying:
 				_start_death_anim(payload)
+		"judgement_placed":
+			# v0.130 黄昏台词：审判卡首次放置时黄昏低语一句，跨存档只说一次。
+			var meta := get_node_or_null("/root/MetaStore")
+			if meta != null and bool(meta.call("consume_judgement_line")):
+				_show_judgement_line("黄昏：有人拿着一把不公天平去审判其他。")
 		"sacrifice":
 			# v0.107「诸神黄昏·从容赴死」：献祭＝造物走向命定的终局（呼应黄昏台词
 			# "它们本就是为这一刻被带来的"）。保留 v0.104 三段重量反馈不破坏机制：
@@ -332,6 +337,24 @@ func _show_banner(text: String) -> void:
 	if _banner != null:
 		_banner.text = text
 		_banner.visible = true
+
+## v0.130 黄昏台词：字号收敛成叙事低语（区别于胜利大字），淡入停留后淡出。
+func _show_judgement_line(text: String) -> void:
+	if _banner == null:
+		return
+	_banner.text = text
+	_banner.visible = true
+	_banner.modulate.a = 0.0
+	_banner.add_theme_font_size_override("font_size", 30)
+	var tw := create_tween()
+	tw.tween_property(_banner, "modulate:a", 1.0, 0.5)
+	tw.tween_interval(3.0)
+	tw.tween_property(_banner, "modulate:a", 0.0, 0.8)
+	tw.finished.connect(func():
+		if is_instance_valid(_banner):
+			_banner.visible = false
+			_banner.modulate.a = 1.0
+			_banner.add_theme_font_size_override("font_size", 52))  # 还原胜利大字字号
 
 # ==================== 布局 ====================
 func _compute_layout() -> void:

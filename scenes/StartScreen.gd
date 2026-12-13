@@ -11,6 +11,7 @@ const ICON_PATHS := {
 	"continue": "res://data/icons/continue.png",
 	"settings": "res://data/icons/settings.png",
 	"rules": "res://data/icons/rules.png",
+	"credits": "res://data/icons/credits.png",   # v0.130 开发者致谢
 	"exit": "res://data/icons/exit.png",
 }
 const FLAME_FOCUS := Vector2(0.71, 0.53)  # 背景图上火焰位置（百分比）
@@ -23,8 +24,8 @@ const C_GREEN_DIM := Color("3e423b")   # 锁定灰
 const C_BORDER := Color("6e7a52")
 const C_BORDER_HI := Color("b6d189")
 
-# 五个动作（后续阶段接入对应场景；本阶段用 toast 反馈 + 信号，铁律：先搭骨架后填内容）
-const ACTIONS := ["newgame", "continue", "settings", "rules", "exit"]
+# 六个动作（v0.130 加「致谢」）：全部接入场景路由。
+const ACTIONS := ["newgame", "continue", "settings", "rules", "credits", "exit"]
 
 @onready var bg: TextureRect = $Background
 @onready var flame_hot: Control = $FlameHot
@@ -270,6 +271,8 @@ func _do_action(action: String) -> void:
 			SceneRouter.navigate("settings")
 		"rules":
 			SceneRouter.navigate("rules")
+		"credits":
+			SceneRouter.navigate("credits")
 		"exit":
 			SceneRouter.exit_app()
 

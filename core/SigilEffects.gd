@@ -110,6 +110,12 @@ static func _table() -> Dictionary:
 	# 僵尸进程毁灭语（HOOK_DESTROYED，献祭/战死/锤/酸雨全触发）：原地留一个 D进程。
 	"zombie_spawn": func(ctx: Dictionary): (ctx["spawn_in_place"] as Callable).call("d_process", 1),
 	# ---- 专属 ----
+	# v0.130 审判双印记：仁慈 priority=100 先触发（全场+1/+1），审判 priority=50 后触发。
+	# 因仁慈把全场攻击都 +1，审判的"秒杀攻>0"将抹除场上其余全部造物——正是"不公天平"的黑色幽默。
+		"mercy": func(ctx: Dictionary): (ctx["bless_all_field"] as Callable).call(),
+		"judgement": func(ctx: Dictionary):
+			(ctx["judge_smite_field"] as Callable).call()
+			(ctx["self_smite"] as Callable).call(),
 		"black_plague": func(ctx: Dictionary):
 			var s: Creature = ctx["self"]
 			var layers := int(s.status.get("_plague", 3))

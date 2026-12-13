@@ -14,6 +14,7 @@ signal app_exit_requested(platform: String)
 const SCENES := {
 	"start": "res://scenes/StartScreen.tscn",
 	"rules": "res://scenes/RulesScreen.tscn",
+	"credits": "res://scenes/CreditsScreen.tscn",   # v0.130 开发者与贡献者致谢
 	"settings": "res://scenes/SettingsScreen.tscn",
 	"newgame": "res://scenes/NewGameScreen.tscn",
 	"wager": "res://scenes/WagerScreen.tscn",   # 黄昏的赌局（新游戏流程内，通关后解锁的加注界面）

@@ -28,6 +28,8 @@ const ART := {
 	"zombie_process": "zombie_process", "d_process": "d_process",
 	# v0.95 灾祸：程序化木刻风插画（主权干净，非原作资产）
 	"calamity": "calamity",
+	# v0.130 审判：程序化木刻「不公天平」（主权干净，非原作资产）
+	"judgement": "judgement",
 }
 
 static var _cache: Dictionary = {}

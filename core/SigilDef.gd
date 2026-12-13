@@ -58,6 +58,9 @@ var environmental: bool = false
 ## 内容阶段注入的结算函数，签名 func(ctx: Dictionary) -> void，原地改 ctx。
 ## 骨架阶段保持 Callable() 空实现，不写任何具体效果。
 var apply: Callable = Callable()
+## 同一 hook 内的触发优先级（大者先触发）。默认 0，保持既有顺序不变。
+## v0.130「仁慈」须先于「审判」结算，否则审判先秒杀全场、仁慈的 +1/+1 就落空。
+var priority: int = 0
 
 func _init(
 	id_v: String = "",
@@ -67,7 +70,8 @@ func _init(
 	hook_v: String = "",
 	exclusive_v: bool = false,
 	environmental_v: bool = false,
-	apply_v: Callable = Callable()
+	apply_v: Callable = Callable(),
+	priority_v: int = 0
 ) -> void:
 	id = id_v
 	name = name_v
@@ -77,6 +81,7 @@ func _init(
 	exclusive = exclusive_v
 	environmental = environmental_v
 	apply = apply_v
+	priority = priority_v
 
 func is_obtainable() -> bool:
 	## 玩家可主动获得：非专属、非环境状态。引雷池/魔法阵/镜像按此过滤。
@@ -89,6 +94,7 @@ func to_dict() -> Dictionary:
 	return {
 		"id": id, "name": name, "category": category, "desc": desc,
 		"hook": hook, "exclusive": exclusive, "environmental": environmental,
+		"priority": priority,
 	}
 
 static func from_dict(d: Dictionary) -> SigilDef:
@@ -99,5 +105,7 @@ static func from_dict(d: Dictionary) -> SigilDef:
 		String(d.get("desc", "")),
 		String(d.get("hook", "")),
 		bool(d.get("exclusive", false)),
-		bool(d.get("environmental", false))
+		bool(d.get("environmental", false)),
+		Callable(),
+		int(d.get("priority", 0))
 	)

@@ -24,6 +24,7 @@ func load_meta() -> void:
 		"playerName": "",
 		"wagerLevel": 1,          # 黄昏的赌局当前等级（1 起），跟随新游戏解锁
 		"wagerLogsRead": [],      # 已读的黄昏赌局日志 id
+		"judgementLineSeen": false,  # v0.130 审判卡首次放置的黄昏台词（跨局只说一次）
 		"audio": {                # v0.119 氛围层偏好（音乐/环境开关 + 总音量）
 			"amb_music": true,
 			"amb_air": true,
@@ -80,6 +81,19 @@ func set_player_name(value: String) -> void:
 	save_meta()
 	meta_changed.emit("playerName", value)
 
+## v0.130 审判卡黄昏台词：跨存档只说一次。首次返回 true 并落盘，其后恒 false。
+func consume_judgement_line() -> bool:
+	if bool(data.get("judgementLineSeen", false)):
+		return false
+	data["judgementLineSeen"] = true
+	save_meta()
+	meta_changed.emit("judgementLineSeen", true)
+	_log("info", "黄昏审判台词已首次播出并落盘")
+	return true
+
+func has_seen_judgement_line() -> bool:
+	return bool(data.get("judgementLineSeen", false))
+
 ## 玩过一局（走完教程/序章）后调用：解锁新游戏并持久保存。
 func unlock_new_game() -> void:
 	if is_new_game_unlocked():
@@ -116,4 +130,5 @@ func reset_for_test() -> void:
 	data["playedOnce"] = false
 	data["wagerLevel"] = 1
 	data["wagerLogsRead"] = []
+	data["judgementLineSeen"] = false
 	save_meta()

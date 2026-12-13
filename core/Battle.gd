@@ -333,6 +333,17 @@ func _make_ctx(creature: Creature, opts: Dictionary = {}) -> Dictionary:
 	ctx["perish"] = func(cause: String = "brittle"):
 		if not creature.dead:
 			kill_creature(creature, cause)
+	# v0.130「审判 / 仁慈」专属动作：
+	# mercy：全场（含敌我）活造物各 +1 攻 +1 血。
+	ctx["bless_all_field"] = func():
+		_bless_all_field()
+	# judgement：秒杀全场攻击>0的造物（含敌我），跳过携带者自身（它随后走 dedicated 自毁）；
+	# 不留骨头、不触发亡语/殉爆、不计入击杀——审判是"抹除"而非"杀死"。
+	ctx["judge_smite_field"] = func():
+		_judge_smite_field(creature)
+	# judgement 自毁：从场上移除（不留骨/不发死亡事件），牌组真源不动→战后回归。
+	ctx["self_smite"] = func():
+		_smite(creature, "judgement_self")
 	# v0.92 哨兵：对「移入对位格的造物」造成 1 伤（target 由 opts.target 传入）。
 	ctx["sentry_shot"] = func():
 		var t: Variant = opts.get("target", null)
@@ -469,6 +480,9 @@ func play_card(hand_index: int, lane_index: int, side: String = "player", sacrif
 	_log(1, "出牌 %s → %s 第 %d 格" % [creature.name, side, lane_index],
 		{"eid": creature.eid, "cardId": id, "side": side, "laneIndex": lane_index,
 		 "attack": creature.total_attack(), "health": creature.health})
+	# v0.130 审判卡首次放置事件：UI 层据此结合 MetaStore 播黄昏台词（跨局只说一次）。
+	if id == "judgement" and side == "player":
+		_event("judgement_placed", {"eid": creature.eid, "card_id": id})
 	_run_hooks(creature, SigilDef.HOOK_PLAY)
 	_event("creature_play", {"eid": creature.eid, "lane": lane_index, "side": side})
 	_trigger_opposing_sentry(creature, lane_index)   # v0.92 哨兵：对位落位打 1 伤
@@ -626,6 +640,49 @@ func remove_creature(creature: Creature) -> void:
 	var i := l.find(creature)
 	if i >= 0:
 		l[i] = null
+
+# ---- v0.130「审判 / 仁慈」专属结算 ----
+## 仁慈：为场上所有造物（不分敌我，含携带者自身）各 +1 攻 +1 血。
+func _bless_all_field() -> void:
+	for side_v in ["player", "enemy"]:
+		for c in lane(side_v):
+			if c == null or c.dead:
+				continue
+			c.temp_attack += 1
+			c.health += 1
+			c.max_health += 1
+	_event("mercy_bless", {})
+	_log(1, "仁慈：全场造物 +1/+1", {})
+
+## 秒杀（smite）：与 kill_creature 不同——不留骨头、不触发任何亡语/殉爆、不 notify_death、
+## 不计击杀数。仅发一个专门的销毁演出事件，供视图层画"审判抹除"。牌组真源不动→战后回归。
+func _smite(creature: Creature, cause: String) -> void:
+	if creature == null or creature.dead:
+		return
+	var home_lane := lane(creature.side).find(creature)
+	creature.dead = true
+	_event("creature_smitten", {
+		"eid": creature.eid, "card_id": creature.card_id, "name": creature.name,
+		"side": creature.side, "lane": home_lane, "cause": cause,
+	})
+	_log(1, "%s 被审判抹除（%s，不留骨/不发亡语）" % [creature.name, cause],
+		{"eid": creature.eid, "cardId": creature.card_id, "side": creature.side})
+	remove_creature(creature)
+
+## 审判：秒杀场上所有攻击>0的造物（不分敌我），跳过携带者自身（它随后自毁）。
+## 判定用 total_attack()>0；先快照再逐个抹除，避免遍历中集合变化。
+func _judge_smite_field(source: Creature) -> void:
+	var victims: Array = []
+	for side_v in ["player", "enemy"]:
+		for c in lane(side_v):
+			if c == null or c.dead or c == source:
+				continue
+			if c.total_attack() > 0:
+				victims.append(c)
+	for c in victims:
+		_smite(c, "judgement")
+	_log(1, "审判：抹除 %d 个造物（全场攻>0，不分敌我）" % victims.size(),
+		{"count": victims.size()})
 
 func notify_death() -> void:
 	_death_count += 1

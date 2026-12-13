@@ -116,11 +116,19 @@ static func all_defs() -> Array:
 		"雨天气专属：每回合末叠1层；满5层时延缓攻击到下回合并清零", SigilDef.HOOK_TURN_END, true, true))
 	out.append(_def("hunger", "饥饿", SigilDef.CAT_DEBUFF,
 		"每回合 +1 层，满 8 层抹掉全部力量，此后每回合扣 1 血", SigilDef.HOOK_TURN_END, true, true))
+	# ---- v0.130「审判」双专属印记（用户亲创 · 全原创）----
+	# 仁慈优先级高于审判：同在 HOOK_PLAY 时须先给全场 +1/+1，审判再秒杀 >0 攻造物。
+	out.append(_def("mercy", "仁慈", SigilDef.CAT_TRIGGER,
+		"专属：携带多印记时优先触发——为场上所有造物（不分敌我）各 +1 攻 +1 血",
+		SigilDef.HOOK_PLAY, true, false, 100))
+	out.append(_def("judgement", "审判", SigilDef.CAT_FINISH,
+		"专属：上场时秒杀场上所有攻击>0的造物（不分敌我、不留骨头、不触发亡语），随后自毁；战后回归牌组",
+		SigilDef.HOOK_PLAY, true, false, 50))
 	return out
 
 static func _def(id: String, name: String, category: String, desc: String, hook: String,
-		exclusive: bool = false, environmental: bool = false) -> SigilDef:
-	return SigilDef.new(id, name, category, desc, hook, exclusive, environmental)
+		exclusive: bool = false, environmental: bool = false, priority: int = 0) -> SigilDef:
+	return SigilDef.new(id, name, category, desc, hook, exclusive, environmental, Callable(), priority)
 
 ## 印记显示名：从 SigilRegistry 查；未注册时退回 id 本身。
 static func display_name(registry: SigilRegistry, id: String) -> String:
