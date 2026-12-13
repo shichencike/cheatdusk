@@ -2697,6 +2697,13 @@ func _detect_energy_change(r: BattleResources) -> void:
 func _refresh_all() -> void:
 	if battle == null:
 		return
+	# v0.122 首领动态分层：随回合推进叠加心跳鼓点层（只读 battle.turn，不改任何玩法）。
+	# 普通战不触发；分层强度由 AmbienceDirector 独占，重复 level 不重启。
+	if not battle.boss.is_empty():
+		var amb := get_node_or_null("/root/AmbienceDirector")
+		if amb != null and amb.has_method("set_boss_intensity"):
+			var lvl: int = 1 if battle.turn <= 2 else (2 if battle.turn <= 4 else 3)
+			amb.call("set_boss_intensity", lvl)
 	var r := battle.resources
 	# v0.88：检测能量变化，驱动显示屏恢复/上限解锁动画
 	_detect_energy_change(r)

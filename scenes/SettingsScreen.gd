@@ -55,7 +55,7 @@ var _audio_groups: Dictionary = {}   # key -> {"buttons":{}, "row":Control}
 var _volume_slider: HSlider = null
 
 func _build_audio_section() -> void:
-	_panel.add_child(UIFactory.body_text("音频（原创程序化合成，无外部素材）"))
+	_panel.add_child(UIFactory.body_text("音频（真人作曲 CC0 + 原创程序化环境音，署名见规则）"))
 	var prefs: Dictionary = {}
 	var meta := get_node_or_null("/root/MetaStore")
 	if meta != null and meta.has_method("get_audio_prefs"):
