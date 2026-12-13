@@ -219,6 +219,12 @@ func _process(_delta: float) -> void:
 
 func setup(b: Battle) -> void:
 	battle = b
+	# v0.121：战斗是地图用 add_child 打开的 overlay，不走 SceneRouter，
+	# 故氛围在此显式切换——首领战用独立管弦曲，普通战用心跳暗环境。
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		var is_boss: bool = not battle.boss.is_empty()
+		amb.call("play_ambience", "boss" if is_boss else "battle", 0.9)
 	_scale_display = float(clampi(battle.scale, -5, 5))
 	# v0.88：能量屏基线，避免首帧误触发恢复动画
 	_energy_last = clampi(battle.resources.energy, 0, 6)

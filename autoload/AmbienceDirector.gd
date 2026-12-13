@@ -14,21 +14,23 @@ extends Node
 ##   4) 无缝 loop：wrap-crossfade 消除循环点爆音（噪声层也能首尾相接）。
 ##
 ## 分层：music（拨弦 + 低音 drone）+ air（风 / 火焰 / 低频轰鸣），两层各一 player、独立开关。
-## 场景 key：menu（标题/菜单）/ map（地图）/ battle（战斗）/ node（节点篝火）/ ritual（死亡仪式）。
+## 场景 key：menu（标题/菜单）/ map（地图）/ battle（普通战）/ boss（首领战）/ node（节点篝火）/ ritual（死亡仪式）。
 
 const RATE := 22050
-const SCENES: Array[String] = ["menu", "map", "battle", "node", "ritual"]
+# v0.121：首领战从 battle 独立成第 6 槽，让每首真人曲各司其职。
+const SCENES: Array[String] = ["menu", "map", "battle", "boss", "node", "ritual"]
 const FADE := 1.2
 
-# v0.120 CC0 公共素材整曲（kaino.dev，公共领域贡献，可商用/可改/无需署名）。
-# 选曲忠于原作"guitars/folk/traditional tunings"基调与场景情绪；程序化合成留作加载失败降级。
-# 授权与来源见 docs/考证档案/音频素材-CC0授权与选曲档案.md
+# v0.121 CC0 真人作曲整曲（OpenGameArt，公共领域贡献，可商用/可改/无需署名）。
+# 六首真人曲各有情绪指纹（见 v121 波形/频谱取证），一人一曲一时刻；程序化合成留作加载失败降级。
+# 作者/曲名/来源见 docs/考证档案/音频素材-CC0真人选曲与署名档案.md
 const TRACK_PATHS: Dictionary = {
-	"menu":   "res://data/audio/menu.ogg",     # Silent Voltage · Acoustic folk · Warm · A minor · 80BPM
-	"map":    "res://data/audio/map.ogg",      # Silent Ritual · Celtic folk · Mysterious · A minor · 126BPM
-	"battle": "res://data/audio/battle.ogg",   # Analog Runner · Dark ambient · Ominous · E minor · 52BPM
-	"node":   "res://data/audio/node.ogg",     # Velvet Forest · Acoustic folk · Nostalgic · G major · 84BPM
-	"ritual": "res://data/audio/ritual.ogg",   # Northern Satellite · Ambient · Ethereal · C minor · 61BPM
+	"menu":   "res://data/audio/menu.ogg",     # Meadow Thoughts · Écrivain · 独竖琴 · 孤独温暖 → 标题
+	"map":    "res://data/audio/map.ogg",      # Dark Forest Theme · cynicmusic · 吉他+弦乐 · 悬疑探索 → 地图
+	"battle": "res://data/audio/battle.ogg",   # Insistent · yd · dark ambient · 心跳压迫 → 普通战
+	"boss":   "res://data/audio/boss.ogg",     # Determined Pursuit · Emma_MA · 管弦号角 · 冲锋压迫 → 首领战
+	"node":   "res://data/audio/node.ogg",     # The Old Tower Inn · RandomMind · 中世纪民谣 · 温暖酒馆 → 篝火节点
+	"ritual": "res://data/audio/ritual.ogg",   # Vampire's Piano · TAD · 独钢琴 · 孤寂剧情 → 死亡仪式
 }
 
 # 场景配方：音符 [起秒, 频率, 时值]（D 多利亚 / 小调五声），drone 基频，衰减，音高增益。
@@ -56,6 +58,10 @@ const RECIPES: Dictionary = {
 	"ritual": {
 		"notes": [[0.5, 293.66, 1.0], [2.2, 349.23, 1.0], [4.0, 440.00, 1.0], [5.8, 523.25, 1.0]],
 		"drone": 73.42, "decay": 3.2, "gain": 0.15, "drone_gain": 0.12,
+	},
+	"boss": {  # v0.121 降级：比 battle 更低更密的号角式持续，模拟管弦压迫
+		"notes": [[0.4, 110.00, 1.0], [1.8, 146.83, 1.0], [3.4, 110.00, 1.0], [5.0, 164.81, 1.0]],
+		"drone": 55.00, "decay": 7.0, "gain": 0.22, "drone_gain": 0.26,
 	},
 }
 
@@ -338,6 +344,7 @@ func _build_air(scene: String) -> AudioStreamWAV:
 		"menu":   [0.10, 0.35, 0.00],
 		"map":    [0.22, 0.00, 0.00],
 		"battle": [0.10, 0.00, 0.16],
+		"boss":   [0.10, 0.00, 0.24],
 		"node":   [0.06, 0.55, 0.00],
 		"ritual": [0.20, 0.00, 0.09],
 	}.get(scene, [0.12, 0.0, 0.0])

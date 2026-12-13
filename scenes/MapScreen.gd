@@ -584,6 +584,10 @@ func _on_battle_done(scr: Control, result: String, is_boss: bool) -> void:
 	await get_tree().create_timer(1.4).timeout
 	if is_instance_valid(scr):
 		scr.queue_free()
+	# v0.121：战斗 overlay 关闭，氛围回地图（死亡仪式随后会自行切到 ritual 覆盖）。
+	var amb := get_node_or_null("/root/AmbienceDirector")
+	if amb != null and amb.has_method("play_ambience"):
+		amb.call("play_ambience", "map", 0.9)
 	if result == "win":
 		if is_boss:
 			_on_boss_cleared()

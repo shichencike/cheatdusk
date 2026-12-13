@@ -13,6 +13,19 @@ func _ready() -> void:
 	for text in rules:
 		panel.add_child(UIFactory.body_text(text))
 
+	# v0.121 音乐署名：六首均为 OpenGameArt 真人作曲、CC0 公共领域作品。
+	panel.add_child(UIFactory.body_text("— 音乐（真人作曲 · CC0）—", true))
+	var credits := [
+		"标题 · Meadow Thoughts — Écrivain",
+		"地图 · Dark Forest Theme — cynicmusic",
+		"战斗 · Insistent — yd",
+		"首领 · Determined Pursuit — Emma_MA",
+		"节点 · The Old Tower Inn — RandomMind",
+		"仪式 · Vampire's Piano — TAD",
+	]
+	for text in credits:
+		panel.add_child(UIFactory.body_text(text, true))
+
 	var dim := UIFactory.body_text("点「返回」回到那张牌桌。", true)
 	panel.add_child(dim)
 
