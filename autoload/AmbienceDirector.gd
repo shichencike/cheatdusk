@@ -1,5 +1,10 @@
 extends Node
-## v0.122 氛围层 —— 程序化原创 BGM + 环境音 + CC0 真人整曲 + 首领动态分层。
+## v0.123 氛围层 —— 真人整曲优先 + 原创多轨拼接回退 + 环境音 + 双缓冲交叉 + 首领动态分层。
+##
+## 用户定调（v0.123）：音乐 = 很多素材 + 很多音轨拼接。公共真人曲"找的不适合"时，
+##   就自己原创——原创不是单薄降级音，而是多声部编曲，每首都有自己的用武之地：
+##   - 自动回退：真人曲文件缺失/加载失败 → 该场景落回原创编曲；
+##   - 手动覆盖：set_scene_original(scene,true) 把不适合的场景改用原创，可随时撤销。
 ##
 ## 取证锚点（docs/考证档案/音频氛围层-原作取证与程序化落地.md）：
 ##   - 作曲 Jonah Senzel：第一章 = "guitars, folk music, traditional tunings" + "the creepiness
@@ -15,7 +20,7 @@ extends Node
 ##
 ## 分层：
 ##   - track（CC0 真人整曲，主旋律）/ air（程序化风·火焰·轰鸣，叠加垫底）
-##   - music（程序化拨弦+drone，仅真实曲目加载失败时降级）/ intensity（首领战随回合递增的心跳鼓点层）
+##   - music（原创多声部编曲，真人曲缺失/不适合时上位）/ intensity（首领战随回合递增的心跳鼓点层）
 ## 每轨一对 player 做 gapless 交叉切换；air/intensity 独立于曲目开关。
 ## 场景 key：menu / map / battle（普通战）/ boss（首领战）/ node / ritual。
 
@@ -34,7 +39,8 @@ const TRACK_PATHS: Dictionary = {
 	"ritual": "res://data/audio/ritual.ogg",   # Vampire's Piano · TAD · 独钢琴 · 孤寂剧情 → 死亡仪式
 }
 
-# 程序化降级配方：音符 [起秒, 频率, 时值]（D 多利亚 / 小调五声），drone 基频，衰减，增益。
+# 原创编曲配方（多轨拼接的"总谱"）：根音 drone、音符 [起秒, 频率, 时值]、衰减、增益。
+# 音阶取 D 多利亚 / 小调五声，贴合第一章"民间木吉他 + 外界诡异"取证基调。
 const RECIPES: Dictionary = {
 	"menu": {
 		"notes": [[0.4, 293.66, 0.7], [1.7, 220.00, 0.7], [3.0, 349.23, 0.7],
@@ -59,7 +65,7 @@ const RECIPES: Dictionary = {
 		"notes": [[0.5, 293.66, 1.0], [2.2, 349.23, 1.0], [4.0, 440.00, 1.0], [5.8, 523.25, 1.0]],
 		"drone": 73.42, "decay": 3.2, "gain": 0.15, "drone_gain": 0.12,
 	},
-	"boss": {  # 降级：比 battle 更低更密的号角式持续
+	"boss": {  # 比 battle 更低更密的号角式持续
 		"notes": [[0.4, 110.00, 1.0], [1.8, 146.83, 1.0], [3.4, 110.00, 1.0], [5.0, 164.81, 1.0]],
 		"drone": 55.00, "decay": 7.0, "gain": 0.22, "drone_gain": 0.26,
 	},
@@ -84,8 +90,10 @@ var _track_db: float = -9.0
 var _intensity_db: float = -18.0
 var _bound: bool = false
 var _use_real: bool = true
-var _real_ok: bool = false
+var _real_ok: bool = false            # 本次播放是否真的用上真人曲（随场景同步，非全局脏标志）
+var _original_scenes: Dictionary = {}  # scene -> true：该场景被显式改用原创（真人曲"不适合"时）
 var _boss_intensity_level: int = 0
+var _last_duck_key: String = ""       # 自检用：最近一次音量/开关操作作用的轨名
 
 func _ready() -> void:
 	_ensure_pairs()
@@ -93,44 +101,49 @@ func _ready() -> void:
 	call_deferred("_load_prefs")
 	var l := get_node_or_null("/root/Logger")
 	if l != null:
-		l.call("write", "info", "audio", "氛围层就绪：%d 场景（真人整曲+环境叠加+双缓冲交叉+首领分层）" % SCENES.size())
+		l.call("write", "info", "audio", "氛围层就绪：%d 场景（真人整曲+原创多轨回退+环境叠加+双缓冲交叉+首领分层）" % SCENES.size())
 
 # ---------------- 对外 API ----------------
 func play_ambience(scene: String, fade: float = FADE) -> void:
 	if not SCENES.has(scene):
 		return
-	var key: String = "track" if _use_real else "music"
-	var cur_active := _active(key)
-	var same := scene == _cur and cur_active != null and cur_active.playing
-	if same:
-		return
-	_cur = scene
-	# 离开首领场景重置强度，避免残留鼓点层。
+	# 离开首领场景重置强度计数，避免残留鼓点层（进入 boss 时保留，由外部按回合推进）。
 	if scene != "boss":
 		_boss_intensity_level = 0
-	var stream: AudioStream = _track_for(scene) if _use_real else null
-	if stream != null:
-		# 真人整曲（主旋律）+ 程序化环境音床（风/火焰/轰鸣）叠加——原作获奖核心。
-		_real_ok = true
-		_cross("track", stream, _track_db if _music_on else -60.0, fade)
-		var air_stream: AudioStream = _layers(scene).get("air") if _air_on else null
-		_cross("air", air_stream, (_air_db - 8.0) if _air_on else -60.0, fade)
-		_cross("music", null, -60.0, fade)
-		if scene != "boss":
-			_cross("intensity", null, -60.0, fade)
-	else:
-		# 降级：程序化 music+air 双轨；无整曲则环境音用正常基准（不额外衰减）。
-		_cross("track", null, -60.0, fade)
-		var layers: Dictionary = _layers(scene)
-		if layers.is_empty():
+	if _use_real and not is_scene_original(scene):
+		var stream: AudioStream = _track_for(scene)
+		if stream != null:
+			# 真人整曲（主旋律）+ 程序化环境音床（风/火焰/轰鸣）叠加——原作获奖核心。
+			_real_ok = true
+			var same_track := scene == _cur and _active("track") != null and _active("track").playing
+			if not same_track:
+				_cross("track", stream, _track_db if _music_on else -60.0, fade)
+			var air_stream: AudioStream = _layers(scene).get("air") if _air_on else null
+			_cross("air", air_stream, (_air_db - 8.0) if _air_on else -60.0, fade)
+			_cross("music", null, -60.0, fade)
+			if scene != "boss":
+				_cross("intensity", null, -60.0, fade)
+			_cur = scene
 			return
+	# 原创回退：真人曲不适合/加载失败/被覆盖 → 用多轨拼接的原创曲。
+	# 关键修复：这里必须显式 _real_ok=false，否则从真人曲场景切来后标志残留 true，
+	# 导致开关/音量/首领分层作用在错误的轨上（v0.123 修复）。
+	_real_ok = false
+	var layers: Dictionary = _layers(scene)
+	if layers.is_empty():
+		return
+	var same_music := scene == _cur and _active("music") != null and _active("music").playing
+	if not same_music:
 		_cross("music", layers.get("music"), _music_db if _music_on else -60.0, fade)
-		_cross("air", layers.get("air"), _air_db if _air_on else -60.0, fade)
-		_cross("intensity", null, -60.0, fade)
+	_cross("track", null, -60.0, fade)
+	_cross("air", layers.get("air"), _air_db if _air_on else -60.0, fade)
+	_cross("intensity", null, -60.0, fade)
+	_cur = scene
 
 func stop_ambience(fade: float = FADE) -> void:
 	_cur = ""
 	_boss_intensity_level = 0
+	_real_ok = false
 	for key in ["track", "music", "air", "intensity"]:
 		_cross(key, null, -60.0, fade)
 
@@ -140,10 +153,30 @@ func current_ambience() -> String:
 func has_ambience(scene: String) -> bool:
 	return SCENES.has(scene)
 
+## 把某场景改用原创编曲（真人曲"找的不适合"时）；on=false 撤销，回到真人曲。
+## 若当前正在播该场景，立即重切保证状态一致。
+func set_scene_original(scene: String, on: bool) -> void:
+	if not SCENES.has(scene):
+		return
+	if on:
+		_original_scenes[scene] = true
+	else:
+		_original_scenes.erase(scene)
+	if _cur == scene:
+		var s := _cur
+		_cur = ""
+		play_ambience(s, 0.6)
+
+func is_scene_original(scene: String) -> bool:
+	return _original_scenes.has(scene)
+
+func original_scenes() -> Array:
+	return _original_scenes.keys()
+
 ## 首领战动态分层：level 0=无 / 1=低 / 2=中 / 3=高（心跳鼓点随回合递增）。
-## 仅在当前是 boss 场景且启用真实曲目时生效；重复 level 不重启。
+## 真人与原创两种模式都生效（首领动态反馈属于"用武之地"的一部分）。重复 level 不重启。
 func set_boss_intensity(level: int) -> void:
-	if _cur != "boss" or not _use_real:
+	if _cur != "boss":
 		return
 	level = clampi(level, 0, 3)
 	if level == _boss_intensity_level:
@@ -170,13 +203,16 @@ func debug_track_state() -> Dictionary:
 			"has_stream": p != null and is_instance_valid(p) and p.stream != null,
 			"volume_db": p.volume_db if (p != null and is_instance_valid(p)) else -60.0,
 		}
+	out["using_real"] = _real_ok
+	out["is_original"] = is_scene_original(_cur)
+	out["last_duck"] = _last_duck_key
 	return out
 
 func set_music_enabled(on: bool) -> void:
 	_music_on = on
 	if _cur.is_empty():
 		return
-	if _use_real and _real_ok:
+	if _real_ok:
 		_duck("track", _track_db if on else -60.0, 0.5)
 	else:
 		_duck("music", _music_db if on else -60.0, 0.5)
@@ -187,7 +223,7 @@ func set_air_enabled(on: bool) -> void:
 		return
 	if on:
 		var air_stream: AudioStream = _layers(_cur).get("air")
-		var db := (_air_db - 8.0) if (_use_real and _real_ok) else _air_db
+		var db := (_air_db - 8.0) if _real_ok else _air_db
 		_cross("air", air_stream, db, 0.5)
 	else:
 		_cross("air", null, -60.0, 0.5)
@@ -207,7 +243,7 @@ func set_master_volume(v: float) -> void:
 	_intensity_db = linear_to_db(clampf(0.18 * _master, 0.0001, 1.0))
 	if _cur.is_empty():
 		return
-	if _use_real and _real_ok:
+	if _real_ok:
 		_duck("track", _track_db if _music_on else -60.0, 0.3)
 		_duck("air", (_air_db - 8.0) if _air_on else -60.0, 0.3)
 		if _boss_intensity_level > 0:
@@ -326,6 +362,9 @@ func _cross(key: String, stream: Variant, target_db: float, fade: float) -> void
 	var new := _standby(key)
 	if old == null or new == null or not is_instance_valid(new):
 		return
+	# 同流同轨不重复触发交叉（避免 ea probe 里重复 play 造成玩家听感跳变）。
+	if stream != null and is_instance_valid(old) and old.stream == stream and old.playing:
+		return
 	if _tweens.has(key):
 		var tw0: Tween = _tweens[key]
 		if tw0 != null and tw0.is_valid():
@@ -370,6 +409,7 @@ func _cross(key: String, stream: Variant, target_db: float, fade: float) -> void
 ## 只调当前活跃轨音量，不换流、不打断（开关/音量用）。
 func _duck(key: String, target_db: float, fade: float) -> void:
 	_ensure_pairs()
+	_last_duck_key = key   # 记录作用轨，供 headless 自检（无音频设备时其余逻辑照常跳过）
 	var p := _active(key)
 	if p == null or not is_instance_valid(p) or not p.is_inside_tree() or not p.playing:
 		return
@@ -436,7 +476,11 @@ func _build_intensity(level: int) -> AudioStreamWAV:
 			pcm[idx] += (sin(TAU * base_f * lt) * 0.85 + sin(TAU * base_f * 2.0 * lt) * 0.15) * env * 0.5
 	return _to_stream(_loopify(pcm))
 
-# ---------------- 合成原语 ----------------
+# ---------------- 合成原语：多轨拼接 ----------------
+## 原创曲 = 若干独立"音轨"在同一时间轴上拼接混合，每首按其配方长成自己的样子：
+##   ① 持续低音 drone（含五度泛音 + 缓慢起伏）  ② 分解琶音 arp（三音一组循环）
+##   ③ 主旋律 voice（带失谐/三次泛音的拨弦包络）  ④ 场景环境音 air（风/火焰/轰鸣，见 _build_air）
+## 这正是"音乐 = 很多素材 + 很多音轨拼接"的落地；不同配方 = 不同"用武之地"。
 func _build_music(scene: String) -> AudioStreamWAV:
 	var dur := 8.0
 	var n := int(RATE * dur)
@@ -445,6 +489,7 @@ func _build_music(scene: String) -> AudioStreamWAV:
 	pcm.fill(0.0)
 	var rec: Dictionary = RECIPES.get(scene, RECIPES["menu"])
 	var f0: float = float(rec["drone"])
+	# ① drone 层：整数周期对齐保证循环闭合，五度泛音 + 0.25Hz 起伏做出"外面在呼吸"的不安。
 	var cycles := maxi(int(round(f0 * dur)), 1)
 	var df: float = float(cycles) / dur
 	var dg: float = float(rec["drone_gain"])
@@ -452,6 +497,9 @@ func _build_music(scene: String) -> AudioStreamWAV:
 		var t: float = float(i) / float(RATE)
 		var am: float = 1.0 + 0.12 * sin(TAU * 0.25 * t)
 		pcm[i] += (sin(TAU * df * t) + 0.3 * sin(TAU * df * 2.0 * t)) * am * dg
+	# ② 分解琶音层：把根音上方大三度/五度/八度拆成循环音型，铺出"木质弹拨"织体。
+	_add_arpeggio(pcm, f0, rec, dur)
+	# ③ 主旋律层：带轻微失谐(+0.7%)与三次泛音的拨弦包络，逐音落在不同时值上。
 	var decay: float = float(rec["decay"])
 	var gain: float = float(rec["gain"])
 	for nd in rec["notes"]:
@@ -470,6 +518,25 @@ func _build_music(scene: String) -> AudioStreamWAV:
 			pcm[idx] += (sin(TAU * f * lt) + 0.45 * sin(TAU * 2.01 * f * lt)
 				+ 0.18 * sin(TAU * 3.02 * f * lt)) * e * a * gain
 	return _to_stream(_loopify(pcm))
+
+## 分解琶音：根音上方 [大三度 5/4, 五度 3/2, 八度 2] 以 0.5s 音型循环，
+## 每音用独立包络叠加，构成与主旋律错开的第二织体层。
+func _add_arpeggio(pcm: PackedFloat32Array, f0: float, rec: Dictionary, dur: float) -> void:
+	var ratios: Array[float] = [1.25, 1.5, 2.0, 1.5]
+	var step := 0.5
+	var ag: float = float(rec.get("drone_gain", 0.10)) * 0.55
+	var count := int(dur / step)
+	for k in range(count):
+		var f: float = f0 * 4.0 * ratios[k % ratios.size()]
+		var s0 := int(float(k) * step * float(RATE))
+		var ln := int(0.55 * float(RATE))
+		for j in range(ln):
+			var idx := s0 + j
+			if idx >= pcm.size():
+				break
+			var lt: float = float(j) / float(RATE)
+			var e: float = exp(-lt * 6.5)
+			pcm[idx] += (sin(TAU * f * lt) + 0.22 * sin(TAU * 2.0 * f * lt)) * e * ag
 
 func _build_air(scene: String) -> AudioStreamWAV:
 	var dur := 8.0
