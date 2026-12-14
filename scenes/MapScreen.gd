@@ -542,6 +542,9 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 	b.setup_first_turn()
 	# v0.89：地形卡横躺入场——原作第一章自然地形(树)/首领机制(树墩、金块)。
 	_place_battle_terrain(b, is_boss)
+	# v0.134 注：献祭入门引导只服务教学战（玩家删档后「继续」进入的必输战）。
+	# 新游戏是通关教学战才解锁的，走到这里的玩家必然已在教学战献祭过，
+	# 故主链战斗绝不预置祭品、绝不叠加引导——保持原有数值与流程不变。
 	scr.call("setup", b)
 	if scr.has_signal("battle_over"):
 		scr.connect("battle_over", func(result: String): _on_battle_done(scr, result, is_boss))

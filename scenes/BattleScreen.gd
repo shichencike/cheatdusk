@@ -18,6 +18,7 @@ const CreatureCodex := preload("res://core/CreatureCodex.gd")
 const MirrorPicker := preload("res://core/MirrorPicker.gd")
 const SigilCatalog := preload("res://data/SigilCatalog.gd")
 const BoardCards3D := preload("res://core/BoardCards3D.gd")
+const SacrificeCoachScript := preload("res://core/SacrificeCoach.gd")
 
 const C_WALL := Color("241108")
 const C_WALL_D := Color("1a0d07")
@@ -109,6 +110,10 @@ var _detail_panel: PanelContainer = null
 #   can_grab_hand(index)->bool / can_sacrifice()->bool / can_bell()->bool / can_hammer()->bool
 #   on_grab_hand(index) / on_play(index,lane) / on_sacrifice(eid) / on_bell()
 var tutorial: Object = null
+# v0.134 献祭入门引导（醒目三步提示，不锁操作）。只在普通战斗首战、且未看过时启动；
+# 教学战自带门控手把手，不叠加，避免两套提示打架。
+var coach = null   # SacrificeCoach（preload，避免 --script 模式全局类缓存未刷新的解析错误）
+var _coach_pulse: float = 0.0    # 高亮脉冲相位（持续重绘驱动）
 var _scale_display: float = 0.0   # 天平倾斜的平滑显示值（向 battle.scale 缓动）
 
 # 3D 桌面环境层：代码延迟创建（不写进 .tscn，避开 Web 单线程下 PackedScene 嵌套实例化竞态）
@@ -208,13 +213,50 @@ func _ensure_stage3d() -> void:
 	queue_redraw()
 	_log(0, "3D 桌面环境层已加载")
 
+## v0.134：献祭入门引导——只服务教学战（玩家删档后「继续」进入的必输战）。
+## 由 TutorialDirector.begin() 在开始时显式调用；教学战已预置祭品老鼠，第①步点得到。
+## 新游戏主链战斗不调用此方法，故彻底没有引导。醒目提示叠加在门控之上、不额外锁操作。
+func start_coach_for_tutorial() -> void:
+	coach = null
+	if tutorial == null or battle == null:
+		return
+	var has_sacrificable := false
+	for c in battle.player_lanes:
+		if c != null and not c.unsacrificable:
+			has_sacrificable = true
+			break
+	if not has_sacrificable:
+		return
+	coach = SacrificeCoachScript.new()
+	coach.start("tutorial")
+	coach.step_changed.connect(_on_coach_step)
+	coach.finished.connect(_on_coach_finished)
+	_set_hint(coach.hint())
+	queue_redraw()
+
+func _on_coach_step(_new_step: int) -> void:
+	if coach != null:
+		_set_hint(coach.hint())
+	queue_redraw()
+
+func _on_coach_finished() -> void:
+	var meta := get_node_or_null("/root/MetaStore")
+	if meta != null:
+		meta.call("mark_sacrifice_guide_seen")
+	_set_hint("学会了。往后献祭不必再提示——点造物选中、拖血费牌、按铃，你自己来。")
+	queue_redraw()
+
 ## v0.84：献祭血迹/颤抖是 tween 驱动的 0→1 衰减，CanvasItem 不会自动重绘——
 ## 这里在衰减期间持续 queue_redraw，让演出真正播放（无献祭时零开销）。
 func _process(_delta: float) -> void:
 	# v0.97：镜头移动时持续重绘——2D 高亮框/献祭红罩靠实时 unproject 跟随 3D 卡面，
 	# 不重绘会和镜头错位（v0.83 投影联调的坑）。
 	var cam_moving: bool = _stage3d != null and bool(_stage3d.call("camera_moving"))
-	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001 or cam_moving:
+	# v0.134：引导激活时推进脉冲相位并持续重绘，让高亮框呼吸（不锁操作，纯视觉）
+	var coach_active: bool = coach != null and coach.active and not _over
+	if coach_active:
+		_coach_pulse = fmod(_coach_pulse + _delta * 2.4, TAU)
+	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001 or cam_moving or coach_active:
 		queue_redraw()
 
 func setup(b: Battle) -> void:
@@ -234,6 +276,9 @@ func setup(b: Battle) -> void:
 	_readout_mode = 0
 	_readout_hint_t = 0.0
 	_energy_screen_rect = Rect2()
+	# v0.134：献祭入门引导只服务教学战，由 TutorialDirector.begin() 显式调用
+	# start_coach_for_tutorial() 启动（setup 早于 tutorial 挂钩，不能在此启动）。
+	# 新游戏主链战斗一律不启动——走到这里的玩家必然已在教学战献祭过。
 	if is_inside_tree():
 		_connect_battle()
 		_refresh_all()
@@ -651,9 +696,84 @@ func _draw() -> void:
 	if _hint_bar != null and _hint_bar.visible and _stage3d != null:
 		draw_rect(_hint_bar.get_rect().grow(2), Color("0a0705", 0.72), true)
 	_draw_hand_cards()
+	# v0.134：献祭入门引导——醒目三步横幅 + 当前目标金框脉冲（纯视觉，不拦截点击）
+	if coach != null and coach.active and not _over:
+		_draw_coach_guide()
 	if _scale_flash > 0.01:
 		var s: Rect2 = _layout.get("left", Rect2())
 		draw_rect(s, Color(1, 0.84, 0.29, 0.16 * _scale_flash))
+
+## v0.134 献祭入门引导横幅 + 当前目标高亮。
+## 醒目但不锁操作：横幅画在棋盘顶部当"告示"，目标只加呼吸金框，不吸收任何点击。
+func _draw_coach_guide() -> void:
+	if coach == null or not coach.active:
+		return
+	var font: Font = _theme_font()
+	var board: Rect2 = _layout.get("board", Rect2())
+	var banner := Rect2(board.position.x, board.position.y + 4, board.size.x, 64)
+	var pulse: float = 0.5 + 0.5 * sin(_coach_pulse)
+	# 告示底板：暗羊皮纸 + 金边（金边随脉冲明暗呼吸）
+	draw_rect(banner, Color("1a1006", 0.94), true)
+	draw_rect(banner, Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.45 + 0.45 * pulse), false, 2.5)
+	draw_rect(banner.grow(-5), Color("3a2a10", 0.55), false, 1.0)
+	# 标题行：「献祭入门」+ 三步进度点
+	var title := "献 祭 入 门"
+	var tx := banner.position.x + 14
+	draw_string(font, Vector2(tx, banner.position.y + 24), title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(C_GOLD, 0.85 + 0.15 * pulse))
+	var dot_x := banner.position.x + 148
+	for i in range(3):
+		var col: Color = C_GOLD if (coach.step >= i or (coach.step == i)) else Color(0.35, 0.30, 0.20)
+		if coach.step == i:
+			col = Color(1.0, 0.86, 0.35, 0.55 + 0.45 * pulse)
+		draw_circle(Vector2(dot_x + i * 20, banner.position.y + 18), 5.0, col)
+	# 正文：当前步提示（可能较长，按字宽折行）
+	var hint_text: String = String(coach.hint())
+	var lines: Array = _wrap_text(font, hint_text, int(banner.size.x - 28), 15)
+	for li in range(mini(lines.size(), 2)):
+		draw_string(font, Vector2(tx, banner.position.y + 45 + li * 15), String(lines[li]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("f0e2b0"))
+	# 当前目标高亮（呼吸金框，只画提示不吞点击）
+	var target: String = String(coach.highlight_target())
+	var glow: Color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.55 + 0.40 * pulse)
+	match target:
+		"creature":
+			for col in range(4):
+				var c: Creature = battle.player_lanes[col]
+				if c == null or c.unsacrificable:
+					continue
+				if _stage3d != null:
+					_draw_slot_quad(2, col, glow, 3.5)
+				else:
+					var r := _slot_rect(2, col)
+					draw_rect(r.grow(-2), glow, false, 3.0)
+				# 指尖提示小箭头+字（贴格上沿）
+				var rr := _slot_rect(2, col)
+				draw_string(font, Vector2(rr.position.x + 6, rr.position.y + 18), "点我献祭",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("ffe6a0"))
+		"hand":
+			# 手牌带血费的那张加脉冲金框
+			var n := battle.hand.size()
+			for i in range(n):
+				var entry: Dictionary = battle.hand[i]
+				var card := CardCatalog.by_id(String(entry.get("id", "")))
+				var cv: Variant = card.get("cost", null)
+				var cd: Dictionary = cv if cv is Dictionary else {}
+				if String(cd.get("resource", "")) != "blood":
+					continue
+				var r := _hand_card_rect(i, n)
+				draw_rect(r.grow(2), glow, false, 3.0)
+				var cc := r.get_center()
+				draw_string(font, Vector2(cc.x - 26, r.position.y + 20), "拖我上场",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("ffe6a0"))
+				break
+		"bell":
+			# 铃铛按钮脉冲描边——用与 _reposition_ui 相同的绝对坐标，避免 get_rect 时机为 0
+			var top: Rect2 = _layout.get("top", Rect2())
+			var bell_r := Rect2(top.size.x - 156, 5, 148, 44)
+			draw_rect(bell_r.grow(4), glow, false, 3.5)
+			draw_string(font, Vector2(bell_r.position.x - 8, bell_r.position.y + 56), "▼ 点这里按铃",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("ffe6a0"))
 
 # ---- v0.100 暖琥珀 CRT 终端绘制原语（借鉴 MIT CRT Lite 思路，纯代码，不引入外部素材）----
 ## CRT 屏幕底：深色玻璃底 + 金属拉丝边框 + 四角铆钉 + 顶部电源灯。
@@ -2257,6 +2377,9 @@ func _try_play(hand_index: int, lane_index: int) -> void:
 			_stage3d.call("slam_punch", BoardCards3D.slot_world_center(2, lane_index))
 		if tutorial != null and tutorial.has_method("on_play"):
 			tutorial.call("on_play", hand_index, lane_index)
+		# v0.134：成功出牌即推进引导第②步
+		if coach != null:
+			coach.on_play()
 		var tw := create_tween()
 		tw.tween_property(self, "_slam_flash", 0.0, 0.4)
 		if _fx != null:
@@ -2363,6 +2486,9 @@ func _gui_input(event: InputEvent) -> void:
 					_set_hint("选中献祭：%s · 永久移除 → +%d 血（再点取消）" % [", ".join(names), sv])
 				if tutorial != null and tutorial.has_method("on_sacrifice"):
 					tutorial.call("on_sacrifice", c.eid)
+				# v0.134：引导只观察、不锁操作——玩家选中献祭即推进第①步
+				if not was_selected and coach != null:
+					coach.on_sacrifice()
 				queue_redraw()
 				return
 
@@ -2383,6 +2509,9 @@ func _on_bell() -> void:
 		return
 	if tutorial != null and tutorial.has_method("on_bell"):
 		tutorial.call("on_bell")
+	# v0.134：走到第③步才按铃 → 引导完成并落盘
+	if coach != null:
+		coach.on_bell()
 	_bell_button.disabled = true
 	_bell_flash = 1.0
 	_sfx("turn_bell", 0.85)   # v0.104 敲铃结算

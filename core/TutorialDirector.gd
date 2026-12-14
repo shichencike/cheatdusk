@@ -41,6 +41,10 @@ func begin() -> void:
 	if battle == null:
 		return
 	battle.on_event = _on_battle_event
+	# v0.134：教学战是献祭引导唯一落点（新游戏玩家已在教学战走过，主链不叠加）。
+	# 引导只是叠加的醒目视觉提示，不改本导演的门控——玩家仍须照剧本献祭/出牌/按铃。
+	if screen != null and screen.has_method("start_coach_for_tutorial"):
+		screen.call("start_coach_for_tutorial")
 	_enter(S_SIT)
 
 ## 播一段对话，播完调用 cb(sid, act)。无对话系统时直接回调（保证流程不卡）。
