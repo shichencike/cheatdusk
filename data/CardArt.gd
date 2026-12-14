@@ -32,6 +32,8 @@ const ART := {
 	"judgement": "judgement",
 	# v0.131 补齐两张历史缺图：毛皮（钢夹衍生物）、虚无（0/0 印记卡）——程序化木刻线描。
 	"pelt": "pelt", "void": "void",
+	# v0.132 疲劳饥饿单位：程序化木刻「饥饿幽魂」（主权干净，非原作资产）。
+	"hunger_wraith": "hunger_wraith",
 }
 
 static var _cache: Dictionary = {}

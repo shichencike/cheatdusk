@@ -49,6 +49,16 @@ var main_deck: Array = []    # 单一牌组抽弃循环（v0.65）：cardId 数�
 var discard: Array = []
 var hand_target: int = 5     # v0.69 用户拍板：每回合抽满 5 张
 
+# ---- v0.132 疲劳机制（加强版原创，设计文档 5.1）----
+## 牌堆与弃牌堆俱空时进入疲劳：① 饥饿单位上场并随空置回合变强；
+## ② 每 2 个回合对玩家自身天平造成 1 点伤害（"太饿没力气战斗"）。
+## discard 在本作从不回填（打出/死亡均不回弃牌堆），故疲劳一旦触发即持续到对局结束。
+var fatigue_active: bool = false
+var fatigue_turns: int = 0     # 进入疲劳后经过的回合数（每次 end_turn +1）
+const FATIGUE_TICK_EVERY := 2  # 每 2 回合结算一次天平伤害 + 饥饿成长
+const HUNGER_SUMMON_EVERY := 4 # 每 4 回合补一只饥饿单位（场上已有则不重复堆满）
+const HUNGER_CARD_ID := "hunger_wraith"
+
 var boss: Dictionary = {}
 var boss_candles: int = 0
 var boss_phase: int = 0
@@ -241,6 +251,7 @@ func draw_to_target() -> void:
 					for c in lane(side):
 						if c != null:
 							_run_hooks(c, SigilDef.HOOK_DRAW_FATIGUE)
+				_activate_fatigue()   # v0.132：首次进入疲劳——饥饿上场 + 启动周期结算
 				break
 			# 重洗弃牌堆
 			main_deck = discard.duplicate()
@@ -251,6 +262,71 @@ func draw_to_target() -> void:
 		hand.append(entry)
 		_log(1, "抽牌 %s" % String(entry.get("id", "")), {"which": "main", "hand": hand.size(), "remain": main_deck.size()})
 		_event("draw", {"id": String(entry.get("id", "")), "which": "main"})
+
+## v0.132 首次进入疲劳：置位 + 召唤第一只饥饿单位。幂等，重复抽空不重复触发。
+func _activate_fatigue() -> void:
+	if fatigue_active:
+		return
+	fatigue_active = true
+	fatigue_turns = 0
+	_log(2, "疲劳降临：牌堆已空，天平开始被啃噬", {})
+	_event("fatigue_started", {"turn": turn})
+	# 饥饿不立刻上场：留到第一个结算周期（_fatigue_tick）才爬出，
+	# 既贴合"随空置时间"的渐进感，也避免极小牌堆在开局就冒出饥饿打乱部署节奏。
+
+## 召唤一只饥饿单位到敌方第一个空位。返回是否成功召唤。
+## 饥饿是疲劳的具象惩罚——站敌方、可击杀，但饥饿状态本身持续到对局结束。
+func _summon_hunger() -> bool:
+	for i in range(LANES):
+		if enemy_lanes[i] == null:
+			var c := Creature.new(HUNGER_CARD_ID, "enemy")
+			c.status["fatigue_hunger"] = true
+			enemy_lanes[i] = c
+			_log(1, "疲劳：饥饿（第 %d 格）爬上场" % i,
+				{"eid": c.eid, "lane": i, "turn": turn})
+			_event("hunger_summoned", {"eid": c.eid, "lane": i, "turn": turn})
+			_record_step("hungerSummon", _board_snapshot(), {"lane": i})
+			_event("render_board", {})
+			return true
+	return false
+
+## 每个回合末调用：累计疲劳回合；每 2 回合对玩家天平 -1（走判负）+ 场上饥饿永久成长；
+## 每 4 回合补一只饥饿（场上已有则不无限堆叠，只在有空位时补）。
+func _fatigue_tick() -> void:
+	if not fatigue_active:
+		return
+	fatigue_turns += 1
+	if fatigue_turns % FATIGUE_TICK_EVERY != 0:
+		return
+	# 天平伤害：朝玩家不利方向。复用 push_scale 的判负语义但单独记日志，避免"溢出"误读。
+	var before := scale
+	scale -= 1
+	_log(1, "疲劳：太饿没力气战斗，天平 %d → %d" % [before, scale],
+		{"before": before, "scale": scale, "fatigueTurns": fatigue_turns})
+	_event("fatigue_damage", {"amount": 1, "scale": scale, "fatigueTurns": fatigue_turns})
+	# 场上饥饿单位随空置时间永久变强（permanent_attack 不被回合末 clear_temp 清除）
+	for i in range(LANES):
+		var c: Creature = enemy_lanes[i] as Creature
+		if c != null and not c.dead and bool(c.status.get("fatigue_hunger", false)):
+			c.permanent_attack += 1
+			c.health += 1
+			c.max_health += 1
+			_log(1, "饥饿成长：+1/+1（攻 %d / 血 %d）" % [c.total_attack(), c.health],
+				{"eid": c.eid, "lane": i})
+			_event("hunger_grown", {"eid": c.eid, "lane": i,
+				"attack": c.total_attack(), "health": c.health})
+	# 饥饿维持：场上无任何饥饿则必召唤一只；之后每 4 回合再补一只（有空位才成功）。
+	var any_hunger := false
+	for i in range(LANES):
+		var hc: Creature = enemy_lanes[i] as Creature
+		if hc != null and not hc.dead and bool(hc.status.get("fatigue_hunger", false)):
+			any_hunger = true
+			break
+	if not any_hunger or fatigue_turns % HUNGER_SUMMON_EVERY == 0:
+		_summon_hunger()
+	# 判负检查（与 push_scale 同阈值）
+	if scale <= SCALE_LOSE:
+		end_battle("lose")
 
 func _shuffle(arr: Array) -> void:
 	for i in range(arr.size() - 1, 0, -1):
@@ -1079,6 +1155,10 @@ func end_turn() -> void:
 	resources.blood = 0
 	_log(0, "回合 %d 结束" % turn, {"turn": turn, "scale": scale, "weather": weather.get("id", "")})
 	_event("turn_end", {})
+	# v0.132 疲劳：每 2 回合自伤天平 + 饥饿成长；若因此判负则不再跑 Boss 技能。
+	_fatigue_tick()
+	if over:
+		return
 	# Boss 回合末技能（养战争造物等）
 	if not boss.is_empty() and String(boss.get("on_turn_end", "")) == "growWarCreature":
 		_grow_war_creature()
@@ -1371,4 +1451,5 @@ func snapshot() -> Dictionary:
 		"over": over, "result": result, "boss": boss.get("id", ""),
 		"bossCandles": boss_candles, "bossPhase": boss_phase,
 		"mirrorActive": mirror_active, "enemySkipTurn": enemy_skip_turn,
+		"fatigueActive": fatigue_active, "fatigueTurns": fatigue_turns,
 		"hookTrace": hook_trace.slice(-80)}

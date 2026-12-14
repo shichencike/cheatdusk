@@ -79,6 +79,10 @@ static func all() -> Array:
 		# ---- 衍生物 ----
 		_card("larva", "幼虫", "creature", null, 1, 1, [], "token", "衍生物。"),
 		_card("spawn", "孳生体", "creature", null, 1, 1, [], "token", "衍生物。"),
+		# v0.132 疲劳饥饿单位：牌堆耗尽后从灰烬里爬出，随空置回合变强。token 不进主牌池，
+		# 只由 Battle 疲劳逻辑召唤到敌方空位；可被击杀，但饥饿本身持续到对局结束。
+		_card("hunger_wraith", "饥饿", "creature", null, 1, 2, [], "token",
+			"疲劳：牌堆耗尽时爬出，每 2 回合 +1/+1。太饿没力气战斗。"),
 		# ---- 首领牌（用户亲创，永不进卡池，仅击败对应首领第 1 张固定奖励）----
 		_boss_card("boss_war", "战争", _cost("blood", 2), 2, 3, [], "legendary", "war",
 			"狂暴：击败敌方造物永久 +2 攻（本场）；击伤敌方造物 +1 临时攻（回合末消散）。"),

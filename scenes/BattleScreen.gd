@@ -323,6 +323,14 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 				_sfx("draw", 0.5)
 		"draw_fatigue":
 			_set_hint("牌堆耗尽——疲劳！")
+		"fatigue_started":   # v0.132 疲劳降临：天平开始被啃噬
+			_set_hint("牌堆已空 · 饥饿将至，天平开始倾斜")
+		"fatigue_damage":    # 每 2 回合自伤天平 1 点
+			_set_hint("饥饿啃噬天平 −1（太饿没力气战斗）")
+		"hunger_summoned":   # 饥饿单位爬上场
+			_set_hint("饥饿从灰烬里爬出，越拖越强")
+		"hunger_grown":      # 饥饿随时间变强
+			_set_hint("饥饿变强了 +1/+1")
 		_:
 			pass
 
