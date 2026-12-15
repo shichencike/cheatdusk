@@ -1137,13 +1137,7 @@ func _draw_left_3d(s: Rect2, font: Font) -> void:
 	# 献祭预览：贴资源条下方，选中场上造物时点亮血滴（唯一需要保留的 2D 反馈）
 	if _selected_sacrifice.size() > 0:
 		var sv := battle.sacrifice_value(_selected_sacrifice)
-		var need := 0
-		if _selected_hand >= 0 and _selected_hand < battle.hand.size():
-			var e: Dictionary = battle.hand[_selected_hand]
-			var cd := CardCatalog.by_id(String(e.get("id", "")))
-			var cst: Dictionary = cd.get("cost", {}) if cd.get("cost", null) != null else {}
-			if String(cst.get("resource", "")) == "blood":
-				need = int(cst.get("amount", 0))
+		var need := _blood_need()
 		var pv := Rect2(tag.position.x, res_y, s.size.x - 8, 30)
 		draw_rect(pv, Color("1a0d07", 0.78), true)
 		var enough := need <= 0 or sv >= need
@@ -1153,7 +1147,8 @@ func _draw_left_3d(s: Rect2, font: Font) -> void:
 			_draw_drop(Vector2(pv.position.x + 11 + i * 14, pv.get_center().y + 1), 5.0, C_BLOOD)
 		var txt := "+%d血" % sv
 		if need > 0:
-			txt += " 需%d" % need
+			# v0.139：明确还差几滴才能做出这张造物——原作的"还差 N 个祭品"读感。
+			txt += (" 还差%d滴" % (need - sv)) if sv < need else " 已足✓"
 		draw_string(font, Vector2(pv.position.x + 12 + shown * 14, pv.get_center().y + 5), txt,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, VT.GOLD_HI if enough else Color("e5736a"))
 
@@ -1380,13 +1375,7 @@ func _draw_left_panel() -> void:
 	# 献祭预览：原作式血滴对比条——已选几滴点亮几滴，若选中手牌需血则显示 需N/已选M。
 	if _selected_sacrifice.size() > 0:
 		var sv := battle.sacrifice_value(_selected_sacrifice)
-		var need := 0
-		if _selected_hand >= 0 and _selected_hand < battle.hand.size():
-			var e: Dictionary = battle.hand[_selected_hand]
-			var cd := CardCatalog.by_id(String(e.get("id", "")))
-			var cst: Dictionary = cd.get("cost", {}) if cd.get("cost", null) != null else {}
-			if String(cst.get("resource", "")) == "blood":
-				need = int(cst.get("amount", 0))
+		var need := _blood_need()
 		var pv := Rect2(res_rect.position.x + 8, res_rect.end.y - 30, res_rect.size.x - 16, 24)
 		draw_rect(pv, Color("1a0d07", 0.92), true)
 		var enough := need <= 0 or sv >= need
@@ -1397,7 +1386,8 @@ func _draw_left_panel() -> void:
 			_draw_drop(Vector2(pv.position.x + 12 + i * 15, pv.get_center().y + 1), 5.5, C_BLOOD)
 		var txt := "献祭 +%d 血" % sv
 		if need > 0:
-			txt += " · 需 %d" % need
+			# v0.139：还差 N 滴才能造出这张牌——把原作"还需要一个祭品"的读感做进 HUD。
+			txt += (" · 还差 %d 滴" % (need - sv)) if sv < need else " · 已足 ✓"
 		draw_string(font, Vector2(pv.position.x + 14 + shown * 15, pv.get_center().y + 5), txt,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, VT.GOLD_HI if enough else Color("e5736a"))
 	# 黄铜横秤（下半）
@@ -1874,6 +1864,23 @@ func _draw_cursor() -> void:
 func _draw_paw(center: Vector2, color: Color) -> void:
 	CardFacePainter.paw(self, center, color)
 
+## v0.139：当前正拖/选中的手牌若为血费牌，返回它需要的献祭点数；否则 0。
+## 献祭价值（已选几滴）由 battle.sacrifice_value 给，剩余 = need - 已选，统一在这里取需。
+func _blood_need() -> int:
+	if battle == null:
+		return 0
+	var idx := _drag_index
+	if idx < 0:
+		idx = _selected_hand
+	if idx < 0 or idx >= battle.hand.size():
+		return 0
+	var entry: Dictionary = battle.hand[idx]
+	var cd := CardCatalog.by_id(String(entry.get("id", "")))
+	var cst: Dictionary = cd.get("cost", {}) if cd.get("cost", null) != null else {}
+	if String(cst.get("resource", "")) == "blood":
+		return int(cst.get("amount", 0))
+	return 0
+
 ## 3D 模式下叠在 3D 卡面之上的 2D 高亮层：献祭选中红罩 + 贡献血滴 + 冻结/腐蚀角标。
 func _draw_sacrifice_overlay(r: Rect2, c: Creature, font: Font) -> void:
 	var highlight := c.side == "player" and _selected_sacrifice.has(c.eid)
@@ -1901,6 +1908,20 @@ func _draw_sacrifice_overlay(r: Rect2, c: Creature, font: Font) -> void:
 					Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.8 * _blood_flash))
 		draw_string(font, Vector2(rr.position.x + 18, hy + 6), "+%d血" % maxi(0, c.health),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, VT.GOLD_HI)
+		# v0.139「被献祭的符号标记」：卡面右上角一枚血色蜡封「祭」字印章——
+		# 一眼看出这只已被选作祭品。暗红蜡底 + 金环 + 血字，带呼吸脉动；比纯红罩更"仪式化"。
+		var seal_r: float = clampf(rr.size.x * 0.17, 15.0, 24.0)
+		var seal_c := Vector2(rr.end.x - seal_r - 7.0, rr.position.y + seal_r + 7.0)
+		var seal_pulse: float = 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.004)
+		draw_circle(seal_c, seal_r, Color("2a0705", 0.92))
+		draw_arc(seal_c, seal_r, 0.0, TAU, 20, Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.95), 2.5)
+		draw_arc(seal_c, seal_r * 0.78, 0.0, TAU, 20, Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.85 * seal_pulse), 1.0)
+		draw_string(font, seal_c + Vector2(-seal_r * 0.52, seal_r * 0.38), "祭",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(seal_r * 1.05), Color("f2d8c8", 0.98))
+		# 印章下挂贡献滴数：普通 1 / 三血印记 3，直接告诉玩家这只值几滴。
+		var sv_one := 3 if c.has_sigil("worthy_sacrifice") else 1
+		draw_string(font, Vector2(seal_c.x - 9.0, seal_c.y + seal_r + 13.0), "值%d" % sv_one,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, VT.GOLD_HI)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var py := r.position.y + 16.0
 	if c.frozen > 0:
@@ -2614,7 +2635,13 @@ func _gui_input(event: InputEvent) -> void:
 						var cc := battle.find_creature(String(eid))
 						if cc != null:
 							names.append(cc.name)
-					_set_hint("选中献祭：%s · 永久移除 → +%d 血（再点取消）" % [", ".join(names), sv])
+					var hint_txt := "选中献祭：%s · 永久移除 → +%d 血" % [", ".join(names), sv]
+					# v0.139：若正拿血费牌，说清还差几滴才能做出它（原作"还差一个祭品"的读感）。
+					var need := _blood_need()
+					if need > 0:
+						hint_txt += (" · 还差 %d 滴献祭" % (need - sv)) if sv < need else " · 献祭已足，可落牌"
+					hint_txt += "（再点取消）"
+					_set_hint(hint_txt)
 				if tutorial != null and tutorial.has_method("on_sacrifice"):
 					tutorial.call("on_sacrifice", c.eid)
 				# v0.134：引导只观察、不锁操作——玩家选中献祭即推进第①步

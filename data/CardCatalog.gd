@@ -14,7 +14,8 @@ static func all() -> Array:
 		# 注意：献祭产血按原作固定 1/3（与血量脱钩），血量只影响生存，见 Battle.sacrifice_value。
 		# v0.89：tribe 按用户规则——现实动物按现实种族；虚构/虚幻归 none。
 		_card("fuel", "燃料", "fuel", null, 0, 2, [], "common", "生物燃料，无攻击但有 2 点韧性；献祭产 1 血。", TribeCatalog.NONE),
-		_card("skeleton", "骷髅", "fuel", null, 1, 1, [], "common", "亡灵残骨，钙化坚硬却极其脆：1 攻 1 血。", TribeCatalog.NONE),
+		# v0.139：用户拍板「亡灵那么脆却还能一直攻击，太强」→ 骷髅挂脆骨，攻击一次即自碎（不能持续输出）。
+		_card("skeleton", "骷髅", "fuel", null, 1, 1, ["brittle"], "common", "亡灵残骨，钙化坚硬却极其脆：1 攻 1 血、脆骨——每次攻击后自己碎成骨堆（产 1 骨）。", TribeCatalog.NONE),
 		_card("bee", "蜜蜂", "fuel", null, 1, 1, ["fly"], "common", "空袭单位。", TribeCatalog.INSECT),
 		# ---- 基础造物（v0.85：真实动物攻/血按 RealWorldStats 现实推导，非照搬原作）----
 		_card("rat", "老鼠", "creature", null, 1, 2, ["gift_box"], "common", "30g 的小型啮齿，弱小但携礼物盒。", TribeCatalog.SQUIRREL),
