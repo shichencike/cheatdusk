@@ -7,6 +7,8 @@
 > **引擎**：Godot 4.7.2-stable，GDScript。**2D 卡牌/UI + 3D 桌面环境混合管线**（v0.75 起开放 3D；v0.76 地图 + 战斗表现层全面 3D 化，卡牌/纸面内容仍 2D 贴图）。单线程 Web 导出，静态 FTP 直接托管。
 > 完整 JS 手搓版（v0.64）已冻结在 `js-handmade-v0.64` 分支，随时 `git switch` 回滚。
 >
+> **v0.136（2026-12-15）· 试玩演示视频**：用户要一个 demo 试玩视频。playwright 真浏览器实机录屏（线上 Pages：主菜单→点继续→教学战→献祭低头演出→按铃结算）+ Godot 真 GL 逐帧渲染（精确的献祭引导①②③三步横幅切换），ffmpeg 合成带中文片头。产出 72s 完整版 + 20s 引导版，全片解码校验通过，交付在 /workspace。
+>
 > **v0.135（2026-12-15）· 首个可发布试玩版（Web 导出）**：盘点 demo 缺口——内容层已达标（主链闭环/机制全落地/教学引导/六曲音频/存档迁移），唯一硬缺口是 `build/` 产物陈旧（12-12 导出、落后 108 个脚本，发出去会是没有疲劳/审判/挑战难度/献祭引导的旧版）。用户拍板「直接导出发布」：用 Godot 4.7.2 `--headless --export-release "Web"` 重新打包，产物时间戳更新到 12-15 17:56、pck 19.2MB→21.5MB，grep 实证 `SacrificeCoach`/`judgement`/`hunger_wraith` 新代码入包。真浏览器（xvfb+swiftshader）验证：引擎启动/WebGL2 正常、六系统就绪、零脚本错误；交互冒烟点「继续」成功导航 `start→tutorial`、教学战 3D 画面与献祭引导横幅在 Web 上正常显示（图证 `tools/verify_web.png`、`verify_web_tutorial2.png`）。`build/` 按历史做法 gitignore 不入库，静态 FTP 直接托管。
 
 > **v0.134（2026-12-14）· 献祭入门引导（教学战专属）**：用户反馈"到头来都不知道怎么献祭"。根因不是没做教学，而是手把手献祭教学只在「继续→无存档」的 legacy 教学战里，玩家走的新游戏主链第一战用普通 `BattleScreen`、全程零引导。用户拍板：**新游戏不加引导**（能点进新游戏必然走过教学战），只在教学战强化。新增 `core/SacrificeCoach.gd` 醒目三步引导（点造物献祭→拖血费牌→按铃），横幅大字+当前目标脉冲金框，**叠加不锁操作**、不改教学战门控；走完落 `MetaStore.sacrificeGuideSeen` 跨局不再弹。主链战斗零改动、数值不变。新增 `test_sacrifice_coach` 35/0，全量 66 套 headless 零 FAIL；真 GL `v134_coach_step{1,2,3}_*.png` 三步目视确认。详见 [`献祭入门引导档案`](docs/考证档案/献祭入门引导-教学战专属醒目提示档案.md)。
