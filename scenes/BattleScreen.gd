@@ -19,6 +19,7 @@ const MirrorPicker := preload("res://core/MirrorPicker.gd")
 const SigilCatalog := preload("res://data/SigilCatalog.gd")
 const BoardCards3D := preload("res://core/BoardCards3D.gd")
 const SacrificeCoachScript := preload("res://core/SacrificeCoach.gd")
+const SacrificeVoice := preload("res://data/SacrificeVoice.gd")
 
 const C_WALL := Color("241108")
 const C_WALL_D := Color("1a0d07")
@@ -88,6 +89,13 @@ var _hammer_mode: bool = false
 var _bell_flash: float = 0.0
 var _scale_flash: float = 0.0
 var _blood_flash: float = 0.0    # 献祭时血滴格闪光反馈
+
+# v0.138 献祭重做：活物临死低语气泡 + 拖拽血丝牵引 + 献祭瞬间颤抖预警。
+# 每个选中祭品按 eid 生成一条低语（认命式，SacrificeVoice 单一真源），持续到取消/献祭。
+var _sac_barks: Dictionary = {}       # eid -> {line, t, seed, col}  活物低语气泡
+var _sac_bark_t: float = 0.0          # 低语呼吸相位（全局，持续重绘用）
+var _drag_blood: bool = false         # 当前拖拽的手牌是血费牌（画血丝牵引）
+var _sac_omen: float = 0.0            # 献祭瞬间全盘颤抖预警 0→1 衰减
 
 # v0.88 能量显示屏动画：6格屏，蓝=未使用/黑=已使用/灰=未开启(超上限)
 var _energy_last: int = -1          # 上一帧能量值（检测变化用）
@@ -256,7 +264,12 @@ func _process(_delta: float) -> void:
 	var coach_active: bool = coach != null and coach.active and not _over
 	if coach_active:
 		_coach_pulse = fmod(_coach_pulse + _delta * 2.4, TAU)
-	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001 or cam_moving or coach_active:
+	# v0.138：献祭重做的低语呼吸/预警颤抖期间持续重绘（无献祭时零开销）
+	var sac_active: bool = (not _sac_barks.is_empty()) or _drag_blood or _sac_omen > 0.001
+	if sac_active:
+		_sac_bark_t = fmod(_sac_bark_t + _delta * 2.0, TAU)
+		_sac_omen = maxf(0.0, _sac_omen - _delta * 1.6)
+	if _blood_flash > 0.001 or _replaying or _death_anims_active or _energy_restore_t < 0.999 or _energy_unlock_t < 0.999 or _readout_hint_t > 0.001 or cam_moving or coach_active or sac_active:
 		queue_redraw()
 
 func setup(b: Battle) -> void:
@@ -355,6 +368,15 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			if _stage3d != null:
 				_stage3d.call("add_sacrifice_mark", cnt - 1)   # 0-based 累计痕迹
 				_stage3d.call("altar_sacrifice_fx")
+			# v0.138 献祭镜头主线：献祭扣血这一刻＝刀落。触发运镜的"强震→下沉→回位"三段，
+			# 接续此前选中时的"怼脸对视"。这样镜头才真正走完原作那条时间轴，而不是闪一下坛子就回位。
+			if _stage3d != null:
+				_stage3d.call("strike_sacrifice")
+			# 低语气泡在这一刻"说完"消失；全盘一瞬颤抖预警（剖开的顿点）。
+			var dead_eid := String(payload.get("eid", ""))
+			if not dead_eid.is_empty():
+				_sac_barks.erase(dead_eid)
+			_sac_omen = 1.0
 			# 文案点名 + 命定赴死 + 永久 + 第几次，把"重量"钉进认知
 			_set_hint("永别了 %s · 为这一刻而来（第 %d 次献祭）· 永久 → +%d 血" % [lost_name, cnt, val])
 			queue_redraw()
@@ -385,6 +407,13 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			queue_redraw()
 		_:
 			pass
+
+## v0.138：按 card_id 从 CardCatalog 取族群，供临死低语按族群兜底选台词。
+func _creature_tribe(c: Creature) -> String:
+	if c == null:
+		return ""
+	var card := CardCatalog.by_id(c.card_id)
+	return String(card.get("tribe", ""))
 
 func _set_hint(text: String) -> void:
 	if _hint_label != null:
@@ -703,12 +732,92 @@ func _draw() -> void:
 	if _hint_bar != null and _hint_bar.visible and _stage3d != null:
 		draw_rect(_hint_bar.get_rect().grow(2), Color("0a0705", 0.72), true)
 	_draw_hand_cards()
+	# v0.138：献祭体验重做的 2D 演出层——活物临死低语气泡 + 拖拽血丝牵引 + 全盘颤抖预警。
+	# 盖在手牌之上，纯视觉不碰命中；镜头由 BattleStage3D 运镜层同步驱动。
+	_draw_sacrifice_vfx()
 	# v0.134：献祭入门引导——醒目三步横幅 + 当前目标金框脉冲（纯视觉，不拦截点击）
 	if coach != null and coach.active and not _over:
 		_draw_coach_guide()
 	if _scale_flash > 0.01:
 		var s: Rect2 = _layout.get("left", Rect2())
 		draw_rect(s, Color(1, 0.84, 0.29, 0.16 * _scale_flash))
+
+## v0.138 献祭体验重做的 2D 演出层（配合 BattleStage3D 的怼脸运镜）：
+## ① 选中祭品的活物在其格位上方吐一句"认命"低语——让那张牌是活的，怼脸时看得见。
+## ② 拖血费牌时从手牌向选中祭品牵一条血丝——"拿这条命换那张牌"的交易感可视化。
+## ③ 刀落一瞬全盘边缘暗红脉冲——剖开的顿点，与镜头强震同步。
+## 全程纯 2D 叠加，不碰 3D 命中，也吞不掉任何点击。
+func _draw_sacrifice_vfx() -> void:
+	var font: Font = _theme_font()
+	# ① 活物临死低语气泡
+	if not _sac_barks.is_empty() and battle != null:
+		for eid in _sac_barks.keys():
+			var c: Creature = battle.find_creature(String(eid))
+			if c == null:
+				continue
+			var col: int = battle.player_lanes.find(c)
+			if col < 0:
+				continue
+			var r: Rect2 = _slot_rect(2, col)
+			var info: Dictionary = _sac_barks[eid]
+			var line: String = String(info.get("line", ""))
+			if line.is_empty():
+				continue
+			# 呼吸淡入：气泡随 _sac_bark_t 轻微起伏，存活越久越稳（不闪）
+			var pulse: float = 0.86 + 0.14 * sin(_sac_bark_t * 1.4 + float(col) * 1.7)
+			var bw: float = clampf(r.size.x * 1.28, 150.0, 300.0)
+			var bh: float = 40.0
+			var bx: float = r.position.x + (r.size.x - bw) * 0.5
+			var by: float = r.position.y - bh - 8.0 - 2.0 * sin(_sac_bark_t * 2.1)
+			var bubble := Rect2(bx, by, bw, bh)
+			draw_rect(bubble, Color("160a08", 0.90 * pulse), true)
+			draw_rect(bubble, Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.75 * pulse), false, 1.5)
+			draw_rect(bubble.grow(1.5), Color(0, 0, 0, 0.35 * pulse), false, 1.0)
+			# 气泡下方小尖角指向这只造物
+			var tip := Vector2(bubble.get_center().x, bubble.end.y)
+			draw_line(tip, tip + Vector2(-7, 9), Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.75 * pulse), 1.5)
+			draw_line(tip, tip + Vector2(7, 9), Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.75 * pulse), 1.5)
+			draw_string(font, bubble.position + Vector2(10, bh * 0.62), line,
+				HORIZONTAL_ALIGNMENT_CENTER, int(bw - 20), 14, Color("f0d9c0", 0.96 * pulse))
+	# ② 血丝牵引：拖血费牌时，从手牌尖连向每个选中祭品
+	if _drag_blood and battle != null and not _selected_sacrifice.is_empty():
+		var from: Vector2 = Vector2(size.x * 0.5, size.y - 40.0)
+		if _drag_ghost != null and is_instance_valid(_drag_ghost):
+			from = _drag_ghost.global_position + Vector2(_drag_ghost.size.x * 0.5, 0.0)
+		for eid in _selected_sacrifice:
+			var c: Creature = battle.find_creature(String(eid))
+			if c == null:
+				continue
+			var col: int = battle.player_lanes.find(c)
+			if col < 0:
+				continue
+			var to: Vector2 = _slot_rect(2, col).get_center()
+			_draw_blood_thread(from, to)
+	# ③ 刀落全盘颤抖预警：边缘暗红脉冲 + 顶部落刀高光
+	if _sac_omen > 0.001:
+		var o: float = _sac_omen
+		var edge: float = 46.0 + 30.0 * (1.0 - o)
+		var blood_edge := Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.30 * o)
+		draw_rect(Rect2(0, 0, size.x, edge), blood_edge, true)
+		draw_rect(Rect2(0, size.y - edge, size.x, edge), blood_edge, true)
+		draw_rect(Rect2(0, 0, edge, size.y), blood_edge, true)
+		draw_rect(Rect2(size.x - edge, 0, edge, size.y), blood_edge, true)
+
+## 手牌→祭品的一条血丝：贝塞尔式下垂曲线 + 沿线血滴，暗示"这条命流过去换那张牌"。
+func _draw_blood_thread(from: Vector2, to: Vector2) -> void:
+	var col := Color(C_BLOOD.r, C_BLOOD.g, C_BLOOD.b, 0.55)
+	var sag: float = clampf(from.distance_to(to) * 0.22, 18.0, 70.0)
+	var ctrl := Vector2((from.x + to.x) * 0.5, maxf(from.y, to.y) + sag)
+	var prev: Vector2 = from
+	for i in range(1, 13):
+		var t: float = float(i) / 12.0
+		var u: float = 1.0 - t
+		var pt: Vector2 = u * u * from + 2.0 * u * t * ctrl + t * t * to
+		draw_line(prev, pt, col, 2.2 - t * 1.0)
+		if i % 3 == 0:
+			CardFacePainter.drop(self, pt, 3.2, Color(col.r, col.g, col.b, 0.85))
+		prev = pt
+	CardFacePainter.drop(self, to, 5.0, Color(col.r, col.g, col.b, 0.9))
 
 ## v0.134 献祭入门引导横幅 + 当前目标高亮。
 ## 醒目但不锁操作：横幅画在棋盘顶部当"告示"，目标只加呼吸金框，不吸收任何点击。
@@ -2329,6 +2438,10 @@ func _on_card_input(event: InputEvent, index: int) -> void:
 			return
 		_selected_hand = index
 		_drag_index = index
+		# v0.138：抓起的若是血费牌，标记拖拽血丝牵引（从手牌连向选中祭品，献祭"交易感"可视化）
+		var grab_card := CardCatalog.by_id(String(battle.hand[index].get("id", "")))
+		var grab_cost: Dictionary = grab_card.get("cost", {}) if grab_card.get("cost", null) != null else {}
+		_drag_blood = String(grab_cost.get("resource", "")) == "blood"
 		_make_ghost(index)
 		if tutorial != null and tutorial.has_method("on_grab_hand"):
 			tutorial.call("on_grab_hand", index)
@@ -2355,6 +2468,7 @@ func _clear_ghost() -> void:
 	if _drag_ghost != null and is_instance_valid(_drag_ghost):
 		_drag_ghost.queue_free()
 	_drag_ghost = null
+	_drag_blood = false   # v0.138：手牌落下/取消，血丝牵引随之消失
 
 func _finish_drag(global_pos: Vector2) -> void:
 	var slot := _slot_at_local(global_pos - global_position)
@@ -2377,11 +2491,13 @@ func _try_play(hand_index: int, lane_index: int) -> void:
 		_slam_slot = lane_index
 		_slam_flash = 1.0
 		_sfx("card_place", 0.9)   # v0.104 出牌落位的实体声
-		# v0.102：献祭结算完，镜头从骨坛低头位平滑回基准，再播出牌落位轻推。
-		# v0.97：出牌落格 → 镜头随落点轻微推近回弹（原作落牌的实体手感）
+		# v0.97：出牌落格 → 镜头随落点轻微推近回弹（原作落牌的实体手感）。
+		# v0.138：但有献祭运镜正在走（刀落→下沉→回位）时，落牌 punch 必须让位——
+		# 否则会把镜头从"怼脸/下沉"瞬间按回落牌格，又变成"镜头没动"。运镜自己会平滑回基准。
 		if _stage3d != null:
-			_stage3d.call("release_preset")
-			_stage3d.call("slam_punch", BoardCards3D.slot_world_center(2, lane_index))
+			if not bool(_stage3d.call("is_sacrifice_cam_active")):
+				_stage3d.call("release_preset")
+				_stage3d.call("slam_punch", BoardCards3D.slot_world_center(2, lane_index))
 		if tutorial != null and tutorial.has_method("on_play"):
 			tutorial.call("on_play", hand_index, lane_index)
 		# v0.134：成功出牌即推进引导第②步
@@ -2464,24 +2580,32 @@ func _gui_input(event: InputEvent) -> void:
 				var was_selected: bool = _selected_sacrifice.has(c.eid)
 				if was_selected:
 					_selected_sacrifice.erase(c.eid)
+					_sac_barks.erase(c.eid)   # v0.138：取消该造物，它的临死低语一并收回
 				elif not c.unsacrificable:
 					_selected_sacrifice.append(c.eid)
-				# v0.102：原作式献祭演出——首次选中祭品，镜头低头推到骨坛特写 + 坛面血溅；
-				# 连续献祭同一批不再重复低头（明显但不频繁），仅补一次血溅微抖。
+				# v0.138 献祭体验重做——原作镜头语言的第①步：选中活物＝镜头怼到"这一只"脸上特写，
+				# 而不是低头看空坛。生成本造物的临死低语气泡（认命式，SacrificeVoice 单一真源），
+				# 让"对视"窗口里这张牌是活的。连续献祭同一批只对第一只怼脸，后续补微震即可。
 				if not was_selected and _stage3d != null:
 					if not _altar_focused:
 						_altar_focused = true
-						_stage3d.call("sacrifice_altar")
-						_stage3d.call("altar_sacrifice_fx")
+						_stage3d.call("focus_sacrifice", BoardCards3D.slot_world_center(2, col))
 					else:
 						_stage3d.call("altar_sacrifice_fx")
 						_stage3d.call("sacrifice_punch", BoardCards3D.slot_world_center(2, col))
+					# 活物临死低语：先按 card_id 精确、再按族群兜底。气泡留到刀落那刻才消失。
+					var tribe_str: String = _creature_tribe(c)
+					_sac_barks[c.eid] = {
+						"line": SacrificeVoice.line_for(c.card_id, tribe_str),
+						"voiced": SacrificeVoice.is_voiced(c.card_id, tribe_str),
+					}
 				# v0.101：献祭反馈说清三件事——选中了谁、会永久消失、换来几滴血。
 				var sv := battle.sacrifice_value(_selected_sacrifice)
 				if _selected_sacrifice.is_empty():
-					# 全部取消 → 释放低头机位回基准
+					# 全部取消 → 低语气泡散去 + 怼脸机位平滑回基准（对视阶段才可取消）
+					_sac_barks.clear()
 					if _altar_focused and _stage3d != null:
-						_stage3d.call("release_preset")
+						_stage3d.call("cancel_sacrifice_focus")
 						_altar_focused = false
 					_set_hint("取消献祭")
 				else:

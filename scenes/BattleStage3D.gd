@@ -60,6 +60,29 @@ var _target_ps_pos: Vector3 = Vector3.ZERO
 var _target_ps_look: Vector3 = Vector3.ZERO
 var _altar_focus_count: int = 0   # 连续献祭计数：同一批献祭只低头一次（明显但不频繁）
 
+# ==================== v0.138 献祭运镜状态机（原作「怼脸→对视→刀落→下沉→回位」） ====================
+# 这是本次重做的核心：旧版只有"低头看空坛 + 回位"，镜头从不怼到那只活物脸上，
+# 也没有停顿/刀落/跟随，玩家自然觉得"镜头压根没动"。新状态机把原作镜头语言按时间轴走完：
+#   ① focus  —— 选中活物：镜头怼到该造物格位特写（不是空坛），FOV 收窄，停在"对视"。
+#   ② strike —— 放下血费牌的献祭瞬间：强震 + FOV 再收 + 前置脉冲，刀落的"顿点"。
+#   ③ sink   —— 镜头从活物位朝骨坛下沉跟随（血/尸体沉入坛的方向感）。
+#   ④ return —— 平滑回基准，交还落牌推近。
+# 由 delta 驱动（帧率无关、headless 可测），叠加在三层之上，优先级最高；上层可查询
+# is_sacrifice_cam_active() 决定落牌 punch 是否让位。用户关镜头时整体跳过。
+var _sac_phase: int = 0            # 0=idle 1=focus对视 2=strike刀落 3=sink下沉 4=return回位
+var _sac_t: float = 0.0            # 当前 phase 已走时间
+var _sac_victim: Vector3 = Vector3.ZERO   # 被献祭活物的世界格位（怼脸目标）
+var _sac_altar: Vector3 = Vector3.ZERO    # 骨坛世界位（下沉目标）
+var _sac_pos: Vector3 = Vector3.ZERO      # 当前运镜叠加位姿（由各 phase 逐帧写）
+var _sac_look: Vector3 = Vector3.ZERO
+var _sac_weight: float = 0.0       # 运镜对最终位姿的覆盖权重 0→1→0
+var _sac_fov_tight: float = 0.0    # 运镜额外 FOV 收窄量
+const SAC_T_FOCUS_IN: float = 0.34    # 怼脸推近时长
+const SAC_T_HOLD: float = 0.62        # 对视停顿（活物"说话"的窗口）
+const SAC_T_STRIKE: float = 0.26      # 刀落强震
+const SAC_T_SINK: float = 0.46        # 下沉跟随
+const SAC_T_RETURN: float = 0.38      # 回位
+
 func _ready() -> void:
 	build()
 
@@ -230,6 +253,9 @@ func _process(delta: float) -> void:
 	if _cam_shake > 0.001:
 		_cam_shake = maxf(0.0, _cam_shake - delta * 3.2)
 		moving = true
+	# v0.138：献祭运镜状态机逐帧推进（优先级最高，运行期间持续标记 moving 供 2D 跟随）
+	if _tick_sacrifice_cam(delta):
+		moving = true
 	_apply_camera()
 	_cam_moving = moving
 	# v0.102：变化之神金色流转动画（强度缓慢回落到常态缓流）
@@ -263,12 +289,145 @@ func _apply_camera() -> void:
 	if _ps_w > 0.001:
 		pos = pos.lerp(_ps_pos, _ps_w)
 		look = look.lerp(_ps_look, _ps_w)
+	# v0.138：献祭运镜层——优先级最高，直接把位姿覆盖到"怼脸/刀落/下沉"轨迹。
+	# 权重由状态机逐帧写，回位阶段自然衰减交还给上层，不破坏基准常量。
+	if _sac_weight > 0.001:
+		pos = pos.lerp(_sac_pos, _sac_weight)
+		look = look.lerp(_sac_look, _sac_weight)
 	camera.position = pos
 	camera.look_at_from_position(pos, look, Vector3.UP)
 	# 推近时轻微收窄 FOV（≈1.12x），强化「凑近看」的临场感；预设机位额外收窄增强特写。
 	var fov_target: float = CAM_BASE_FOV - clampf(push, 0.0, PUSH_MAX) * 3.7
 	fov_target -= _ps_w * 6.0
+	fov_target -= _sac_fov_tight   # v0.138 献祭怼脸再收窄，特写压迫感
 	camera.fov = fov_target
+
+# ==================== v0.138 献祭运镜状态机实现 ====================
+
+## 启动"怼脸对视"：镜头推到被献祭活物的格位特写并停住，等玩家放下血费牌。
+## victim_world = 造物格位世界坐标；上层在"首次选中祭品"时调用（取代旧 sacrifice_altar 的空坛机位）。
+func focus_sacrifice(victim_world: Vector3) -> void:
+	if not _cam_enabled:
+		return
+	_sac_victim = victim_world
+	_sac_altar = region_anchor("altar")
+	_sac_phase = 1
+	_sac_t = 0.0
+	_cam_moving = true
+	deity_react(1.0)   # 变化之神注视这场献祭
+
+## 触发"刀落 → 下沉 → 回位"三段：上层在 sacrifice 事件（献祭真正扣血那刻）调用。
+## 若此前没走过 focus（例如直接献祭/无动画入口），从当前位置就地起刀，不报错。
+func strike_sacrifice() -> void:
+	if not _cam_enabled:
+		return
+	# 一次献祭多只造物时 sacrifice 事件会连发：刀落/下沉进行中只补震动与注视，
+	# 绝不重置 phase——否则镜头被拽回刀落反复抽搐，又成了"卡住的假动画"。
+	if _sac_phase == 2 or _sac_phase == 3:
+		_cam_shake = maxf(_cam_shake, 0.7)
+		deity_react(1.0)
+		return
+	if _sac_phase == 4:
+		# 已在回位（罕见：上一批刚回位又献祭）：允许重新起刀，走完整三段。
+		pass
+	elif _sac_phase == 0:
+		# 没走过对视：以当前焦点当活物位补一个怼脸，再立刻起刀（保证镜头一定动）。
+		_sac_victim = _fx_focus if _fx_focus != Vector3.ZERO else BoardCards.slot_world_center(2, 1)
+		_sac_altar = region_anchor("altar")
+	_sac_phase = 2
+	_sac_t = 0.0
+	_cam_shake = maxf(_cam_shake, 1.0)   # 强震：刀落的顿点
+	deity_react(1.0)
+	_cam_moving = true
+
+## 取消献祭（造物全部取消选中）：若还在对视阶段，平滑回位；已起刀则让它走完。
+func cancel_sacrifice_focus() -> void:
+	if _sac_phase == 1:
+		_sac_phase = 4
+		_sac_t = 0.0
+		_cam_moving = true
+
+## 上层查询：献祭运镜是否正在占用镜头（占用时落牌 punch 让位，避免把镜头按回落牌格）。
+func is_sacrifice_cam_active() -> bool:
+	return _sac_phase != 0
+
+## 上层查询：当前 phase（0 idle / 1 对视 / 2 刀落 / 3 下沉 / 4 回位），测试与取证用。
+func sacrifice_cam_phase() -> int:
+	return _sac_phase
+
+## 逐帧推进运镜；返回本帧是否在动。每个 phase 用 ease 曲线算 _sac_weight/_sac_pos/_sac_look/_sac_fov_tight。
+func _tick_sacrifice_cam(delta: float) -> bool:
+	if _sac_phase == 0:
+		return false
+	_sac_t += delta
+	var focus_pos := Vector3(_sac_victim.x, 2.55, _sac_victim.z + 3.05)
+	var focus_look := Vector3(_sac_victim.x, 0.35, _sac_victim.z)
+	var sink_pos := Vector3(_sac_altar.x - 0.55, 2.35, _sac_altar.z + 2.7)
+	var sink_look := Vector3(_sac_altar.x, 0.30, _sac_altar.z)
+	match _sac_phase:
+		1:   # focus-in → hold：怼脸推近，然后停在"对视"窗口
+			var p: float = clampf(_sac_t / (SAC_T_FOCUS_IN + SAC_T_HOLD), 0.0, 1.0)
+			_sac_weight = ease_out_cubic(clampf(_sac_t / SAC_T_FOCUS_IN, 0.0, 1.0))
+			_sac_pos = focus_pos
+			_sac_look = focus_look
+			# 对视阶段极轻微的呼吸浮动，让特写"活"着而不是死帧
+			var held: float = 1.0 if _sac_t >= SAC_T_FOCUS_IN else 0.0
+			var breathe: float = sin(_sac_t * 3.4) * 0.03 * held
+			_sac_pos.y += breathe
+			_sac_fov_tight = 10.0 * _sac_weight + breathe * 8.0
+			# 对视走完仍停在"等待放牌"（hold 不自动结束）：权重保持满，phase 停在 1  till strike。
+			if _sac_t > SAC_T_FOCUS_IN + SAC_T_HOLD + 4.0:
+				# 兜底：玩家迟迟不放牌，9 秒后自动回位，避免镜头永久锁死。
+				_sac_phase = 4
+				_sac_t = 0.0
+			return true
+		2:   # strike：短促前置推近 + FOV 再收（震动由 strike_sacrifice 已设 _cam_shake 驱动）
+			var p: float = clampf(_sac_t / SAC_T_STRIKE, 0.0, 1.0)
+			_sac_weight = 1.0
+			var jab: float = sin(p * PI) * 0.5   # 前半段猛推、后半段回弹
+			_sac_pos = focus_pos + (focus_look - focus_pos).normalized() * jab
+			_sac_look = focus_look
+			_sac_fov_tight = 10.0 + sin(p * PI) * 7.0
+			if p >= 1.0:
+				_sac_phase = 3
+				_sac_t = 0.0
+			return true
+		3:   # sink：从活物位朝骨坛下沉跟随
+			var p: float = clampf(_sac_t / SAC_T_SINK, 0.0, 1.0)
+			var e: float = ease_in_out_cubic(p)
+			_sac_weight = 1.0
+			_sac_pos = focus_pos.lerp(sink_pos, e)
+			_sac_look = focus_look.lerp(sink_look, e)
+			_sac_fov_tight = lerpf(10.0, 4.0, e)
+			if p >= 1.0:
+				_sac_phase = 4
+				_sac_t = 0.0
+			return true
+		4:   # return：权重平滑归零，交还基准/落牌推近层
+			var p: float = clampf(_sac_t / SAC_T_RETURN, 0.0, 1.0)
+			var e: float = ease_in_out_cubic(p)
+			_sac_weight = 1.0 - e
+			_sac_pos = sink_pos
+			_sac_look = sink_look
+			_sac_fov_tight = 4.0 * (1.0 - e)
+			if p >= 1.0:
+				_sac_phase = 0
+				_sac_t = 0.0
+				_sac_weight = 0.0
+				_sac_fov_tight = 0.0
+				return false
+			return true
+	return false
+
+func ease_out_cubic(t: float) -> float:
+	var u: float = 1.0 - t
+	return 1.0 - u * u * u
+
+func ease_in_out_cubic(t: float) -> float:
+	if t < 0.5:
+		return 4.0 * t * t * t
+	var u: float = -2.0 * t + 2.0
+	return 1.0 - u * u * u / 2.0
 
 func camera_moving() -> bool:
 	return _cam_moving
@@ -294,12 +453,14 @@ func reset_camera(immediate: bool = false) -> void:
 		_pulse_push = 0.0; _cam_shake = 0.0
 		_ps_w = 0.0; _target_ps_w = 0.0
 		_altar_focus_count = 0
+		_sac_phase = 0; _sac_t = 0.0; _sac_weight = 0.0; _sac_fov_tight = 0.0
 		_apply_camera()
 		return
 	_u_pan_x = 0.0; _u_push = 0.0
 	_target_focus = Vector3.ZERO; _target_focus_w = 0.0; _target_fx_push = 0.0
 	_target_ps_w = 0.0
 	_altar_focus_count = 0
+	cancel_sacrifice_focus()   # v0.138：归位时把对视阶段的献祭运镜一起平滑收回
 	_cam_moving = true
 
 ## 用户手动平移（A/D 或触屏横移）。相对增量，限幅累积。
@@ -615,6 +776,10 @@ func scene_report() -> Dictionary:
 		"cam_focus_w": _fx_focus_w,
 		"cam_focus": _fx_focus,
 		"cam_shake": _cam_shake,
+		# v0.138 献祭运镜状态机
+		"sac_phase": _sac_phase,
+		"sac_weight": _sac_weight,
+		"sac_fov_tight": _sac_fov_tight,
 	}
 
 func _check_lights_static() -> bool:
