@@ -291,6 +291,12 @@ func _do_continue() -> void:
 			String(st.get("difficulty", summ.get("difficulty", "normal"))),
 			String(st.get("side_deck", "fuel"))
 		)
+		# v0.137：恢复章节进度（begin_run 重置到第一章，读档要用存档里的真实章节）。
+		var map_data: Dictionary = st.get("map", {})
+		var saved_ci := int(st.get("chapter_index", summ.get("chapter_index", 0)))
+		if map_data.has("chapter_index"):
+			saved_ci = int(map_data.get("chapter_index", saved_ci))
+		GameState.enter_chapter(clampi(saved_ci, 0, GameState.UNLOCKED_CHAPTERS - 1))
 		# 用存档里的实际牌组/背包覆盖 begin_run 生成的起手牌组（保留中途增删）
 		if st.has("deck") or st.has("collection"):
 			GameState.deck_editor = DeckEditor.from_save({

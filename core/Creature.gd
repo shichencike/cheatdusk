@@ -68,7 +68,11 @@ func _init(card_id_v: String, side_v: String, overrides: Dictionary = {}) -> voi
 	is_deathcard = (bool(death_v) if death_v != null else false) or card_id_v == "boss_death"
 
 func total_attack() -> int:
-	return maxi(0, attack + temp_attack + permanent_attack)
+	# v0.137 死亡骑士「恐惧」：status.fear>0 时力量临时 −1（回合末衰减，重置不叠加）。
+	var base := attack + temp_attack + permanent_attack
+	if int(status.get("fear", 0)) > 0:
+		base -= 1
+	return maxi(0, base)
 
 func has_sigil(id: String) -> bool:
 	return sigils.has(id)

@@ -2,7 +2,7 @@ extends Node
 ## 全局流程状态 —— 接替 JS 版 src/core/game.js 的流程/断章部分。
 ## 只保留骨架契约：当前章节、断章开关、局面重置。具体战斗逻辑放 core/。
 
-const UNLOCKED_CHAPTERS: int = 1  # 铁律：只解锁第 1 章，其余断链
+const UNLOCKED_CHAPTERS: int = 2  # v0.137：解锁第二章（死亡骑士·密林）；第三章起仍断链
 
 var player_name: String = ""
 var difficulty: String = ""

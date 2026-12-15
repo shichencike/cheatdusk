@@ -83,6 +83,10 @@ var deathcard_vitals: Dictionary = {}
 var _detonating: Dictionary = {}
 # v0.95 灾祸：本场被点燃而从手牌移除的 cardId（战后回归由牌组真源保证，此表仅作本场记录/演出）。
 var burned_this_battle: Array[String] = []
+# v0.137 死亡骑士死亡连锁：待处理死亡数 + 处理中守卫 + 最大清算轮数（收敛保护）。
+var _death_chain_pending: int = 0
+var _death_chain_resolving: bool = false
+const DEATH_CHAIN_MAX_STEPS: int = 32
 
 var rng: Callable = Callable()   # func(bound:int)->int，注入则确定性
 var on_log: Callable = Callable()          # func(level:int, msg:String, data:Dictionary)
@@ -698,6 +702,9 @@ func kill_creature(creature: Creature, cause: String) -> void:
 				_run_hooks(c, SigilDef.HOOK_ALLY_DEATH)
 	_death_fx_event(creature, cause, home_lane)
 	remove_creature(creature)
+	# v0.137 死亡骑士「死亡连锁」：任意造物死亡（本函数只收非献祭死亡；献祭走 sacrifice() 不触发）
+	# 都入队一次清算。守卫确保嵌套扣死只入队、不递归，主循环批量结算到队列清空。
+	_death_knight_notify(creature, cause)
 
 ## v0.90 死亡动画：把死亡卡的槽位+卡面快照随事件送出，供视图层画碎裂/下沉/血迹。
 ## 统一供 kill_creature（攻击/酸雨/锤子致死）与 sacrifice（献祭）调用。
@@ -1150,6 +1157,13 @@ func end_turn() -> void:
 			if int(c.status.get("wear", 0)) > 0:
 				damage_creature(c, int(c.status.get("wear", 0)), "wear")
 			_run_hooks(c, SigilDef.HOOK_TURN_END)
+			# v0.137 恐惧衰减：附加强度 −1 最多 3 回合，回合末 −1 层，归零则移除。
+			if int(c.status.get("fear", 0)) > 0:
+				var f := int(c.status.get("fear", 0)) - 1
+				if f <= 0:
+					c.status.erase("fear")
+				else:
+					c.status["fear"] = f
 			c.clear_temp()
 	resources.end_turn()
 	resources.blood = 0
@@ -1363,6 +1377,63 @@ func _grow_war_creature() -> void:
 		best.health += 1
 		_event("boss_grow", {"eid": best.eid})
 
+# ---- v0.137 死亡骑士「死亡连锁」----
+## 设计文档 8.5.2：任意造物死亡（敌我皆算）→ 敌方全场 +1/+1 无上限；
+## 同时给所有玩家造物各扣 1 血 + 附「恐惧」（力量 −1，3 回合，重置不叠加）；
+## 被扣死的玩家造物再触发，一路连锁到玩家造物全灭。
+## 收敛：嵌套死亡只 _death_chain_pending += 1，不递归；主循环按轮批量清算，
+## 每轮清空 pending 再处理，DEATH_CHAIN_MAX_STEPS 兜底防病态循环。
+func _death_knight_notify(creature: Creature, cause: String) -> void:
+	if boss.is_empty() or String(boss.get("on_death", "")) != "buffAllEnemies":
+		return
+	if over:
+		return
+	_death_chain_pending += 1
+	_log(1, "死亡连锁入队：%s（%s），待清算 %d" % [creature.name, cause, _death_chain_pending],
+		{"eid": creature.eid, "side": creature.side, "cause": cause, "pending": _death_chain_pending})
+	_death_chain_resolve()
+
+func _death_chain_resolve() -> void:
+	if _death_chain_resolving:
+		return   # 嵌套调用只入队，由外层主循环继续清算
+	_death_chain_resolving = true
+	var steps := 0
+	while _death_chain_pending > 0 and steps < DEATH_CHAIN_MAX_STEPS and not over:
+		steps += 1
+		var batch := _death_chain_pending
+		_death_chain_pending = 0
+		_death_chain_step(batch, steps)
+	_death_chain_resolving = false
+	if _death_chain_pending > 0:
+		_log(2, "死亡连锁达上限 %d 步，强制收敛（残留 %d）" % [steps, _death_chain_pending],
+			{"steps": steps, "pending": _death_chain_pending})
+
+## 单轮死亡连锁：敌方全场永久 +1/+1、玩家全场各扣 1 血并附恐惧 3 回合。
+## 快照存活列表再操作，避免 damage_creature 内 kill→remove 改变数组。
+func _death_chain_step(batch: int, step: int) -> void:
+	var enemy_alive: Array[Creature] = []
+	for c in enemy_lanes:
+		if c != null and not c.dead:
+			enemy_alive.append(c)
+	for c in enemy_alive:
+		c.permanent_attack += 1
+		c.max_health += 1
+		c.health += 1
+	var player_alive: Array[Creature] = []
+	for c in player_lanes:
+		if c != null and not c.dead:
+			player_alive.append(c)
+	for c in player_alive:
+		if c.dead:
+			continue
+		c.status["fear"] = 3   # 重置为 −1 并重新计 3 回合，不叠加
+		damage_creature(c, 1, "death_chain")
+	_event("death_chain", {"batch": batch, "step": step,
+		"enemyBuffed": enemy_alive.size(), "playerHit": player_alive.size()})
+	_log(1, "死亡连锁第 %d 轮：敌方 %d 只 +1/+1，玩家 %d 只各 −1 血 + 恐惧" % [
+		step, enemy_alive.size(), player_alive.size()],
+		{"step": step, "batch": batch, "enemyBuffed": enemy_alive.size(), "playerHit": player_alive.size()})
+
 func activate_mirror() -> void:
 	mirror_active = true
 	var pc: Array = []
@@ -1452,4 +1523,5 @@ func snapshot() -> Dictionary:
 		"bossCandles": boss_candles, "bossPhase": boss_phase,
 		"mirrorActive": mirror_active, "enemySkipTurn": enemy_skip_turn,
 		"fatigueActive": fatigue_active, "fatigueTurns": fatigue_turns,
+		"deathChainPending": _death_chain_pending,
 		"hookTrace": hook_trace.slice(-80)}

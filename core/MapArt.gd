@@ -13,7 +13,7 @@ const TREE_SHADOW := Color(0, 0, 0, 0.28)
 const ICO_BG := Color("e9d7ab")
 const ICO_INK := Color("241708")
 
-## 章节主题（第 1 章雾沼用淡黄绿；保留配色表供后续章节，不启用）
+## 章节主题（第 1 章雾沼淡黄绿 / 第 2 章密林灰白枯木；v0.137 起启用前两章）
 const THEMES := {
 	"plague": {"paper": Color("a9ae82"), "leaf": Color("33421f")},
 	"death": {"paper": Color("c2c0b6"), "leaf": Color("3b3a35")},

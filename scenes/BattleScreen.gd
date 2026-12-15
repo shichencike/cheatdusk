@@ -376,6 +376,13 @@ func _on_battle_event(name: String, payload: Dictionary) -> void:
 			_set_hint("饥饿从灰烬里爬出，越拖越强")
 		"hunger_grown":      # 饥饿随时间变强
 			_set_hint("饥饿变强了 +1/+1")
+		"death_chain":       # v0.137 死亡骑士「死亡连锁」：敌方+1/+1、玩家扣血+恐惧
+			if not _replaying and int(payload.get("step", 0)) == 1:
+				_sfx("death_flame", 0.85)   # 只响首轮，避免多轮叠音
+			var hit := int(payload.get("playerHit", 0))
+			var buffed := int(payload.get("enemyBuffed", 0))
+			_set_hint("死亡连锁！敌方 %d 只 +1/+1 · 你 %d 只各 −1 血并陷入恐惧" % [buffed, hit])
+			queue_redraw()
 		_:
 			pass
 

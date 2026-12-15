@@ -1,8 +1,9 @@
 extends Control
-## 第 1 章地图 —— 桌面展开地图纸 + 短划虚线路径 + 木刻节点 + 当前位置棋子。
+## 章节地图 —— 桌面展开地图纸 + 短划虚线路径 + 木刻节点 + 当前位置棋子。
 ## 布局用 MapGraph.gen_layout（移植自 JS 分支已验证的 33 节点布局），非新造专名。
-## 铁律：只打磨第 1 章；走到章末瘟疫骑士 → 通关结算 → 回主菜单（不翻页）。
-## 存档：地图进度与牌组/背包一起写；读档恢复地图进度与玩家真实牌组。
+## v0.137：解锁两章（第一章雾沼/瘟疫骑士 → 第二章密林/死亡骑士）；章末骑士击败后翻页进下一章，
+## 末章（死亡骑士）击败后才走通关结算回主菜单。章节进度随存档往返。
+## 存档：地图进度与牌组/背包一起写；读档恢复章节、地图进度与玩家真实牌组。
 
 const MAP_W := 1000.0
 const MAP_H := 620.0
@@ -11,6 +12,7 @@ const TF := preload("res://core/TextureForge.gd")
 const DeathCardWear := preload("res://core/DeathCardWear.gd")
 
 var _chapter: Dictionary = {}
+var _chapters: Array = []           # v0.137 已解锁章节数据（按索引翻页）
 var _map: MapGraph = null
 var _map_area: Control = null
 var _status: Label = null
@@ -31,9 +33,11 @@ var _use_3d_map: bool = true         # 一键回退：false 走纯 2D 地图
 const Stage3DUtil := preload("res://core/Stage3DUtil.gd")
 
 func _ready() -> void:
-	# v0.129 黄昏赌局「长夜」：加注额外节点摊进第一章地图；默认 0 保持原 33 节点。
+	# v0.129 黄昏赌局「长夜」：加注额外节点摊进章节地图；默认 0 保持原 33 节点。
 	var extra_nodes := maxi(0, int(GameState.effect("map_extra_nodes", 0)))
-	_chapter = MapGraph.chapter_one(extra_nodes)
+	_chapters = MapGraph.unlocked_chapters(extra_nodes)
+	var ci := clampi(GameState.chapter_index, 0, maxi(0, _chapters.size() - 1))
+	_chapter = _chapters[ci]
 	# 权威尺寸取 viewport（Web 下 canvas_items/expand 固定 1280×720，多端一致）
 	size = get_viewport_rect().size
 	_build_top()
@@ -155,17 +159,19 @@ func _build_top() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
 
-	# 章节进度点（第 1 章高亮，其余锁定灰）——照 JS .pm-chapter-dots
+	# 章节进度点（当前章高亮、已解锁边框、未解锁灰）——照 JS .pm-chapter-dots
 	var dots := HBoxContainer.new()
 	dots.add_theme_constant_override("separation", 8)
 	dots.alignment = BoxContainer.ALIGNMENT_CENTER
+	var unlocked := MapGraph.UNLOCKED_CHAPTERS
+	var cur_ci := clampi(GameState.chapter_index, 0, unlocked - 1)
 	for i in range(5):
 		var dot := Panel.new()
 		dot.custom_minimum_size = Vector2(10, 10)
 		var ds := StyleBoxFlat.new()
 		ds.set_corner_radius_all(5)
-		ds.bg_color = Color("e8c14a") if i == 0 else Color("2b2824")
-		ds.border_color = Color("8a6c34") if i < 2 else Color("5a544c")
+		ds.bg_color = Color("e8c14a") if i == cur_ci else Color("2b2824")
+		ds.border_color = Color("8a6c34") if i < unlocked else Color("5a544c")
 		ds.set_border_width_all(1)
 		dot.add_theme_stylebox_override("panel", ds)
 		dots.add_child(dot)
@@ -257,7 +263,9 @@ func _build_status() -> void:
 
 func _build_map() -> void:
 	var logger := get_node_or_null("/root/Logger")
-	_map = MapGraph.new([_chapter], logger)
+	# v0.137：喂入全部已解锁章节，使 can_advance/advance_chapter 与真实章节数一致；
+	# 地图节点仍只画当前 _chapter（_reset_to_chapter(0) 对应第一章，读档后 restore 覆盖）。
+	_map = MapGraph.new(_chapters, logger)
 	# 路径先画（下层），节点在上层。
 	_draw_paths(_chapter.get("layout", []))
 	for entry in _chapter.get("layout", []):
@@ -512,7 +520,8 @@ func _open_battle(node_type: String, label: String, is_boss: bool) -> void:
 			# 战后凭 uid 把永久损伤写回真源。uid = 牌组索引 "d<i>"。
 			player_deck.append(DeathCardWear.battle_entry(ci, "d%d" % i))
 	var enemy_deck := _enemy_deck_for(node_type, is_boss)
-	var boss_id := "plague" if is_boss else ""
+	# v0.137：Boss 来自当前章节（第一章瘟疫骑士 / 第二章死亡骑士），不再硬编码 plague。
+	var boss_id := String(_chapter.get("boss", "plague")) if is_boss else ""
 	# v0.129 虚妄蜡烛：首领战开场清空耐久（设计文档 8.11）。
 	if is_boss:
 		GameState.clear_illusion_for_boss()
@@ -694,19 +703,73 @@ func _on_node_screen_done() -> void:
 	_save_progress(_map.current_id)
 
 func _on_boss_cleared() -> void:
-	# 铁律：只打磨第 1 章——击败瘟疫骑士即通关结算，回主菜单，不翻页。
+	# v0.137：章末骑士击败——公共结算（蜡烛/解锁/赌局/日志），再按是否还有下一章分流。
 	GameState.restore_illusion()   # v0.129 打赢首领后虚妄蜡烛回满
 	MetaStore.unlock_new_game()
 	# v0.71 黄昏的赌局：本局筹码达标则升级并解锁新条款/日志（跟随通关）。
 	var wager_level_up := false
 	if GameState.wager.meets_target():
 		wager_level_up = MetaStore.advance_wager_level()
+	var ci := _map.chapter_index
+	var boss_name := String(BossCatalog.by_id(String(_chapter.get("boss", ""))).get("name", "章末骑士"))
 	var l := get_node_or_null("/root/Logger")
 	if l != null:
-		l.call("write", "info", "map", "第一章通关：击败瘟疫骑士，赌局筹码 %d/%d，升级=%s" % [
-			GameState.wager.total_cost(), GameState.wager.target(), str(wager_level_up)])
-	EventBus.chapter_completed.emit(0)
-	_show_clear(wager_level_up)
+		l.call("write", "info", "map", "第%d章通关：击败%s，赌局筹码 %d/%d，升级=%s" % [
+			ci + 1, boss_name, GameState.wager.total_cost(), GameState.wager.target(), str(wager_level_up)])
+	EventBus.chapter_completed.emit(ci)
+	# 还有已解锁的下一章 → 章节过场；末章 → 最终通关结算。
+	if GameState.can_advance():
+		_show_chapter_transition(ci + 1, wager_level_up)
+	else:
+		_show_clear(wager_level_up)
+
+## v0.137 章节过场：展示本章战果 + 「进入下一章」按钮，点击后重建地图翻页。
+func _show_chapter_transition(next_ci: int, wager_level_up: bool) -> void:
+	_clear_overlay = Control.new()
+	_clear_overlay.name = "ClearOverlay"
+	_clear_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_clear_overlay)
+	var shade := ColorRect.new()
+	shade.color = Color(0.03, 0.04, 0.03, 0.9)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_clear_overlay.add_child(center)
+	var panel := VBoxContainer.new()
+	panel.add_theme_constant_override("separation", 16)
+	panel.custom_minimum_size = Vector2(560, 0)
+	center.add_child(panel)
+	var boss_name := String(BossCatalog.by_id(String(_chapter.get("boss", ""))).get("name", "章末骑士"))
+	panel.add_child(UIFactory.title("第 %d 章 · %s" % [_map.chapter_index + 1,
+		String(_chapter.get("name", "")).split("·")[-1].strip_edges()], 30))
+	panel.add_child(UIFactory.body_text("%s倒下了。雾还没散，路却已经指向更深处。" % boss_name, true))
+	var next_ch: Dictionary = _chapters[next_ci]
+	panel.add_child(UIFactory.body_text("下一章：%s —— %s" % [
+		String(next_ch.get("name", "")), String(next_ch.get("subtitle", ""))], true))
+	if wager_level_up:
+		panel.add_child(UIFactory.body_text("赌局筹码达标 · 等级提升至 Lv%d。" % MetaStore.get_wager_level(), true))
+	var go := UIFactory.button("进入下一章 →")
+	go.name = "NextChapterButton"
+	go.pressed.connect(_flip_to_next_chapter.bind(next_ci))
+	panel.add_child(go)
+	var stay := UIFactory.button("返回主界面")
+	stay.pressed.connect(_on_clear_back)
+	panel.add_child(stay)
+
+## v0.137 翻页：同步全局章节索引 + 重摇新图天气 + 重建地图场景。
+func _flip_to_next_chapter(next_ci: int) -> void:
+	if not GameState.enter_chapter(next_ci):
+		return
+	GameState.map_weather = {}   # 新章新图 → 重摇天气（_ready 会 roll）
+	# v0.137：先写一份「下一章起点」存档——否则重建后的 _restore_progress 会读回旧章
+	# boss 节点并把 chapter_index 覆盖回上一章，玩家翻页又被拉回去。
+	var logger := get_node_or_null("/root/Logger")
+	var fresh := MapGraph.new(_chapters, logger)
+	if fresh.advance_chapter() and fresh.chapter_index == next_ci:
+		_save_progress(String(fresh.current_id), fresh)
+	SceneRouter.replace("map")
 
 func _show_clear(wager_level_up: bool = false) -> void:
 	_clear_overlay = Control.new()
@@ -725,11 +788,14 @@ func _show_clear(wager_level_up: bool = false) -> void:
 	panel.add_theme_constant_override("separation", 20)
 	panel.custom_minimum_size = Vector2(520, 0)
 	center.add_child(panel)
-	panel.add_child(UIFactory.title("第一章 · 雾沼　通关", 30))
-	panel.add_child(UIFactory.body_text("瘟疫骑士倒在腐水里。这一夜暂时安全了。", true))
+	var clear_name := String(_chapter.get("name", "第一章")).replace("第", "").strip_edges()
+	panel.add_child(UIFactory.title("%s　通关" % clear_name, 30))
+	var boss_name := String(BossCatalog.by_id(String(_chapter.get("boss", ""))).get("name", "章末骑士"))
+	var flavor := "瘟疫骑士倒在腐水里。这一夜暂时安全了。" if _map.chapter_index == 0 \
+		else "死亡骑士沉入枯枝。天，好像快亮了。"
+	panel.add_child(UIFactory.body_text(flavor, true))
 	var steps := _map.visited.size()
-	var boss := String(_chapter.get("boss", ""))
-	panel.add_child(UIFactory.body_text("走过节点 %d · 击败首领 %s" % [steps, boss], true))
+	panel.add_child(UIFactory.body_text("走过节点 %d · 击败首领 %s" % [steps, boss_name], true))
 	if wager_level_up:
 		panel.add_child(UIFactory.body_text(
 			"赌局筹码达标（%d/%d）· 等级提升至 Lv%d，新条款已解锁。" % [
@@ -747,7 +813,9 @@ func _toast(msg: String) -> void:
 	_status.text = msg
 
 # ---------- 存档 ----------
-func _save_progress(node_id: String) -> void:
+func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
+	# v0.137：翻页时用新建的下一章 MapGraph 写档（默认当前 _map）。
+	var map_to_save: MapGraph = map_ref if map_ref != null else _map
 	var save := get_node_or_null("/root/SaveStore")
 	if save == null:
 		return
@@ -757,9 +825,9 @@ func _save_progress(node_id: String) -> void:
 		"player_name": GameState.player_name,
 		"difficulty": GameState.difficulty,
 		"side_deck": GameState.side_deck,
-		"chapter_index": _map.chapter_index,
+		"chapter_index": map_to_save.chapter_index,
 		"node_id": node_id,
-		"map": _map.serialize(),
+		"map": map_to_save.serialize(),
 		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
 		"illusion_candles": GameState.illusion_candles,  # v0.129 虚妄蜡烛耐久随档往返
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
@@ -770,7 +838,7 @@ func _save_progress(node_id: String) -> void:
 	}
 	var summary := {
 		"player_name": GameState.player_name, "difficulty": GameState.difficulty,
-		"chapter_index": _map.chapter_index, "node_id": node_id,
+		"chapter_index": map_to_save.chapter_index, "node_id": node_id,
 		"card_count": GameState.card_count(),
 	}
 	save.call("write", "auto", state, summary)
@@ -783,7 +851,12 @@ func _restore_progress() -> void:
 	var st: Dictionary = data.get("state", {})
 	var map_data: Dictionary = st.get("map", {})
 	if not map_data.is_empty():
-		_map.restore(map_data, [_chapter])
+		# v0.137：传全部已解锁章节，否则第二章存档（ci=1）会被 clamp 回第一章。
+		_map.restore(map_data, _chapters)
+		# 同步当前章节字典 + GameState，供 MapCanvas 主题/开战 boss/进度点正确取用。
+		var ci := clampi(_map.chapter_index, 0, maxi(0, _chapters.size() - 1))
+		_chapter = _chapters[ci]
+		GameState.chapter_index = ci
 	# v0.109 恢复本局剩余蜡烛（旧档无此字段时保持默认，不覆盖）
 	if st.has("run_candles"):
 		GameState.run_candles = maxi(0, int(st.get("run_candles", 2)))

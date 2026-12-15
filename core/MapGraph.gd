@@ -4,8 +4,8 @@ extends RefCounted
 ## 骨架阶段只实现「图结构 + 路径约束 + 进度序列化」，不填任何具体章节布局数据。
 ## 铁律：4 骑士章 + 终章的内容留内容阶段；打磨期只开放第 1 章（断链守卫）。
 
-## 打磨期接线开关：全部章节完成后改成 CHAPTERS 长度即一键放开。
-const UNLOCKED_CHAPTERS: int = 1
+## 已接线章节数：v0.137 解锁第二章（死亡骑士·密林），从 1 → 2。全部完成后改成 CHAPTERS 长度即一键放开。
+const UNLOCKED_CHAPTERS: int = 2
 
 ## 节点类型元数据（label/icon/kind 为显示与结算分类，非内容数值）。
 const NODE_META := {
@@ -107,13 +107,31 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 					break
 	return layout
 
-## 第一章（瘟疫骑士·雾沼）章节数据，打磨期唯一接线章。
+## 第一章（瘟疫骑士·雾沼）章节数据。
 static func chapter_one(extra_nodes: int = 0) -> Dictionary:
 	return {
 		"id": "ch_plague", "name": "第一章 · 雾沼",
 		"subtitle": "瘟疫骑士在腐水里游荡", "boss": "plague", "theme": "plague",
 		"layout": gen_layout("a", "plague", 3, extra_nodes),
 	}
+
+## v0.137 第二章（死亡骑士·密林）：独立前缀 b + seed 7 → 与第一章不同的 33 节点图。
+## 主题 death；章末 boss=death（死亡连锁），打完因 UNLOCKED_CHAPTERS=2 走通关结算。
+static func chapter_two(extra_nodes: int = 0) -> Dictionary:
+	return {
+		"id": "ch_death", "name": "第二章 · 密林",
+		"subtitle": "死亡骑士在枯枝间低语", "boss": "death", "theme": "death",
+		"layout": gen_layout("b", "death", 7, extra_nodes),
+	}
+
+## 已接线章节数据（按顺序），供 MapScreen/存档统一注入。
+static func unlocked_chapters(extra_nodes: int = 0) -> Array:
+	var out: Array = []
+	if UNLOCKED_CHAPTERS >= 1:
+		out.append(chapter_one(extra_nodes))
+	if UNLOCKED_CHAPTERS >= 2:
+		out.append(chapter_two(extra_nodes))
+	return out
 
 var chapters: Array = []          # 章节数据，由内容阶段注入（每章含 id/layout/boss）
 var chapter_index: int = 0
