@@ -1144,6 +1144,28 @@ func apply_weather() -> void:
 				for c in lane(side):
 					if c != null:
 						c.temp_attack -= 1
+		"tornado":
+			# v0.140 用户亲创天气「龙卷风」：回合末给所有造物挂空袭(fly/凌空)，
+			# 再全场 1 点伤害；带空袭者额外再 1 点。挂印记在前→此时全体都带空袭→每只固定 2 点
+			# （用户拍板"全体固定2点"）。先收集列表，避免击杀触发亡语改动格子导致漏结算。
+			var all: Array = []
+			for side in ["player", "enemy"]:
+				for c in lane(side):
+					if c != null and not c.dead:
+						all.append(c)
+			# ① 全体挂空袭印记（原作 Airborne；本作 id=fly、中文"凌空"，无视对位造物攻击）
+			for c in all:
+				c.add_sigil("fly")
+			_event("tornado_strike", {"count": all.size()})
+			# ② 全场 1 点伤害
+			for c in all:
+				damage_creature(c, 1, "tornado")
+			# ③ 带空袭者额外 1 点（此刻全体都带 fly，故全体各吃第 2 下；dead 守卫自动跳过第一击致死者）
+			for c in all:
+				if c.dead:
+					continue
+				if c.has_sigil("fly"):
+					damage_creature(c, 1, "tornado")
 		_:
 			pass
 

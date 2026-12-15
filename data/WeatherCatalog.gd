@@ -16,6 +16,9 @@ static func all() -> Array:
 		{"id": "blizzard", "name": "暴雪", "desc": "全场减速/削攻。", "status": "attackDown"},
 		{"id": "thunderstorm", "name": "雷暴", "desc": "随机劈打造物（类引雷针的天气版）。", "kind": "lightning"},
 		{"id": "heatwave", "name": "热浪", "desc": "蒸汽机器过热，燃料消耗加倍。", "kind": "machine"},
+		# v0.140 用户亲创天气：龙卷风——回合末给全场造物挂空袭(原作 Airborne/本作凌空)，
+		# 再全场 1 点伤害；因全体已带空袭，额外再吃 1 点（每只固定 2 点，用户拍板"全体固定2点"）。
+		{"id": "tornado", "name": "龙卷风", "desc": "每回合结束给所有造物附上空袭（无视对位攻击），并造成 1 点伤害；带空袭者再受 1 点（全体固定 2 点）。", "sigil": "fly"},
 	]
 
 static func by_id(id: String) -> Dictionary:
