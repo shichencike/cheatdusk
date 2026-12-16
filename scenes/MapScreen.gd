@@ -23,6 +23,7 @@ var _sheen: ColorRect = null        # 金光横扫层（展开动画）
 var _paths: Array = []              # 路径短划 Line2D（淡入动画）
 var _hud_nodes: Array = []          # 顶栏/状态栏（淡入动画）
 var _node_buttons: Dictionary = {}  # id -> Button
+var _node_layers: Dictionary = {}   # v0.142 T2/T3：id -> 层号（灯串入场顺序 / 暗灯分层）
 var _clear_overlay: Control = null  # 通关结算层
 var _unfolding: bool = false        # 展开动画期间禁止点击
 var _walking: bool = false          # 棋子行走期间禁止点击（走到才算进入下一节点）
@@ -105,9 +106,26 @@ func _build_3d_content() -> void:
 	var to_screen := func(p: Vector2) -> Vector2:
 		return Vector2(p.x / MAP_W * area.x, p.y / MAP_H * area.y) + Vector2(0, top_off)
 	var nodes: Array = []
+	_node_layers.clear()
+	# v0.142：按 y 坐标把节点聚成层（y 越小越靠顶部/Boss，层号越大）——灯串入场从起点层逐层亮到 Boss。
+	var all_y: Array = []
+	for e in _chapter.get("layout", []):
+		all_y.append(float(e[3]))
+	all_y.sort()
+	var layer_keys: Array = []
+	for yy in all_y:
+		if layer_keys.is_empty() or absf(float(layer_keys[layer_keys.size() - 1]) - yy) > 1.0:
+			layer_keys.append(yy)
 	for entry in _chapter.get("layout", []):
 		var id := String(entry[0])
 		var node: Dictionary = _map._node(id) if _map != null else {}
+		var yy := float(entry[3])
+		var layer := 0
+		for lk in layer_keys:
+			if absf(float(lk) - yy) <= 1.0:
+				layer = layer_keys.find(lk)
+				break
+		_node_layers[id] = layer
 		var world := _screen_to_map_world(to_screen.call(_place(id)))
 		var state := "locked"
 		if _map != null:
@@ -143,11 +161,13 @@ func _build_3d_content() -> void:
 			var ctrl_map := MapArt.path_control(_place(String(entry[0])), _place(String(nid)))
 			var ctrl := Vector2(ctrl_map.x / MAP_W * area.x, ctrl_map.y / MAP_H * area.y) + Vector2(0, top_off)
 			var prev := _screen_to_map_world(fa)
+			var from_id := String(entry[0])
 			for i in range(1, 13):
 				var t := float(i) / 12.0
 				var scr := MapArt.bezier(fa, ctrl, ba, t)
 				var cur := _screen_to_map_world(scr)
-				paths.append([prev, cur])
+				# v0.142 T2：带边两端 id，3D 舞台据此做连线三态着色
+				paths.append([prev, cur, from_id, String(nid)])
 				prev = cur
 	_stage3d.call("build_map_content", nodes, trees, paths)
 	# 3D 实体已就位 → 按钮退为透明热区（此前 _refresh 在 stage 延迟挂载前跑过，flat3d 仍是 false）
@@ -321,6 +341,39 @@ class MapCanvas extends Control:
 				var ctrl_map := MapArt.path_control(from, to)
 				var ctrl := Vector2(ctrl_map.x * sx, ctrl_map.y * sy)
 				MapArt.draw_dashed_curve(self, a, ctrl, b, Color("6a5a3a", 0.85))
+		# v0.142 T1 图例改由独立 LegendBar（根节点 HUD）绘制——3D 模式隐藏 _paper，
+		# 图例若画在纸里会一起消失（v0.142 实测：图例永远不显示）。
+
+## v0.142 T1 修复·独立图例条：挂在 MapScreen 根节点，不随 3D 模式隐藏的 _paper 消失。
+## 桌面上的"牌局说明卡"——把颜色词汇直接摆出来，不逼玩家猜图标。
+class LegendBar extends Control:
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var legend: Array = MapGraph.legend()
+		var font: Font = ThemeDB.fallback_font
+		var fsz := 11
+		var pad := 8.0
+		var gap := 14.0
+		var dot_r := 5.0
+		var total_w := pad * 2.0
+		for item in legend:
+			total_w += dot_r * 2.0 + 4.0 + font.get_string_size(String(item.get("label", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + gap
+		var x0 := maxf(8.0, size.x - total_w - 8.0)
+		# 定位在状态栏（底部 52px）正上方，纸面下沿处。
+		var y0 := size.y - 96.0
+		draw_rect(Rect2(x0, y0 - 4.0, total_w, 24.0), Color("140d06", 0.78), true)
+		draw_rect(Rect2(x0, y0 - 4.0, total_w, 24.0), Color("8a6c34", 0.7), false, 1.0)
+		var x := x0 + pad
+		for item in legend:
+			var col: Color = item.get("color", Color.WHITE)
+			var label := String(item.get("label", ""))
+			draw_circle(Vector2(x + dot_r, y0 + 8.0), dot_r, col)
+			draw_arc(Vector2(x + dot_r, y0 + 8.0), dot_r, 0.0, TAU, 12, Color("1a1108", 0.8), 1.0)
+			draw_string(font, Vector2(x + dot_r * 2.0 + 4.0, y0 + 12.0), label,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color("f0e4c8"))
+			x += dot_r * 2.0 + 4.0 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + gap
 
 func _build_status() -> void:
 	_status = Label.new()
@@ -332,6 +385,11 @@ func _build_status() -> void:
 	_status.add_theme_color_override("font_color", UIFactory.C_TEXT)
 	add_child(_status)
 	_hud_nodes.append(_status)
+	# v0.142 T1 修复：图例独立成 HUD 层挂根节点，3D 模式隐藏 _paper 时仍显示。
+	var legend_bar := LegendBar.new()
+	legend_bar.name = "LegendBar"
+	legend_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(legend_bar)
 
 func _build_map() -> void:
 	var logger := get_node_or_null("/root/Logger")
@@ -422,6 +480,12 @@ func _make_dashed(from: Vector2, to: Vector2, host: Control = null) -> void:
 
 func _refresh() -> void:
 	var cur := _map.current()
+	# v0.142 T5：部分揭示的三态照明——前路两层 dim(半亮轮廓)。
+	# 2D 按钮交互态不变（dim 仍属 locked 不可点），只给 3D 实体传视觉态。
+	var dim_ids: Dictionary = {}
+	if _stage3d != null:
+		for d in _map.revealed_sets().get("dim", []):
+			dim_ids[String(d)] = true
 	for id in _node_buttons.keys():
 		var btn: NodeIconButton = _node_buttons[id]
 		var node: Dictionary = _map._node(id)
@@ -443,8 +507,12 @@ func _refresh() -> void:
 		btn.flat3d = (_stage3d != null)
 		btn.queue_redraw()
 		# v0.141：3D 实体同步状态（可达金环/当前抬升/锁定压暗）
+		# v0.142 T5：locked 且在前路两层 → 传 dim（半亮轮廓），其余照常。
 		if _stage3d != null:
-			_stage3d.call("set_node_state", id, btn.state)
+			var visual_state := btn.state
+			if visual_state == "locked" and dim_ids.has(id):
+				visual_state = "dim"
+			_stage3d.call("set_node_state", id, visual_state)
 	# 棋子落在当前节点上方（小兵自绘锚点在底部中心）
 	if _piece != null:
 		var pl := _map_to_local(_place(_map.current_id))
@@ -460,6 +528,9 @@ func _refresh() -> void:
 	var bag_n := GameState.deck_editor.collection.size() if GameState.deck_editor != null else 0
 	_status.text = "当前：%s（%s） · 可达 %d · 牌组 %d · 背包 %d" % [
 		label, node_type, _map.reachable().size(), deck_n, bag_n]
+	# v0.142 T5：lock-key 支线进度常驻提示（拿到毛皮后提示去找毛皮商人）
+	if GameState.fur_tokens() > 0:
+		_status.text += " · 【古旧毛皮×%d】寻毛皮商人兑换" % GameState.fur_tokens()
 	# v0.88：天气名牌随本图天气同步（_build_top 时尚未摇天气，故在此刷新）
 	if _weather_label != null:
 		var wname := String(GameState.map_weather.get("name", ""))
@@ -498,6 +569,15 @@ func _on_unfold_done() -> void:
 		_piece.modulate.a = 1.0
 		_piece.scale = Vector2.ONE
 	_refresh()
+	# v0.142 T2 灯串入场：3D 模式下按层从起点逐层点亮节点（画卷展开后的仪式感）
+	if _stage3d != null and not _node_layers.is_empty():
+		var max_layer := 0
+		for v in _node_layers.values():
+			max_layer = maxi(max_layer, int(v))
+		var reveal_layers := {}
+		for id in _node_layers.keys():
+			reveal_layers[id] = max_layer - int(_node_layers[id])   # 起点层先亮
+		_stage3d.call("reveal_by_layers", reveal_layers, max_layer + 1, 0.09, 0.22)
 
 ## 点节点：先让棋子沿路走过去，走到才真正进入节点（触发战斗/事件）。
 ## 行走期间锁输入；途中不可点其它节点，避免重复触发。
@@ -524,23 +604,34 @@ func _walk_to(id: String) -> void:
 	var start := _piece.position
 	var target := _map_to_local(_place(id)) - Vector2(40, 60)
 	var dist := start.distance_to(target)
-	var dur := clampf(dist / 560.0, 0.28, 0.85)  # 走得快但看得见
+	var dur := clampf(dist / 560.0, 0.30, 0.95)  # 走得快但看得见
 	var arc := minf(18.0, dist * 0.06)
-	# 3D 棋子起点/终点（沿 3D 纸面走，带抬升弹跳）
+	# v0.142 T2：棋子沿贝塞尔曲线走（贴合纸上的刻痕路径），而非直线穿过节点。
+	var from_local := _map_to_local(_place(_map.current_id))
+	var to_local := _map_to_local(_place(id))
+	var ctrl_map := MapArt.path_control(_place(_map.current_id), _place(id))
+	var ctrl_local := Vector2(ctrl_map.x / MAP_W * _map_area.size.x, ctrl_map.y / MAP_H * _map_area.size.y)
+	var start_anchor := start + Vector2(40, 60)
+	var target_anchor := target + Vector2(40, 60)
+	# 3D 棋子起点/终点/控制点（沿 3D 纸面的同一条贝塞尔走）
 	var w_start: Vector3 = Vector3.ZERO
 	var w_end: Vector3 = Vector3.ZERO
+	var w_ctrl: Vector3 = Vector3.ZERO
 	if _stage3d != null:
-		w_start = _screen_to_map_world(start + Vector2(40, 60))
-		w_end = _screen_to_map_world(_map_to_local(_place(id)) + Vector2(0, 62))
+		w_start = _screen_to_map_world(start_anchor + Vector2(0, 62))
+		w_end = _screen_to_map_world(to_local + Vector2(0, 62))
+		w_ctrl = _screen_to_map_world(ctrl_local + Vector2(0, 62))
 	var tw := create_tween()
 	tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	# 水平位移 + 抛物线抬升；2D 棋子位置照旧更新（兼容 test_walk 与纯 2D 回退）
+	# 贝塞尔位移 + 抛物线抬升；2D 棋子照旧更新（兼容 test_walk 与纯 2D 回退）
 	tw.tween_method(func(t: float):
-		var p := start.lerp(target, t)
+		var anchor := MapArt.bezier(start_anchor, ctrl_local, target_anchor, t)
+		var p := anchor - Vector2(40, 60)
 		p.y -= sin(t * PI) * arc
 		_piece.position = p
 		if _stage3d != null:
-			var w := w_start.lerp(w_end, t)
+			var u := 1.0 - t
+			var w: Vector3 = u * u * w_start + 2.0 * u * t * w_ctrl + t * t * w_end
 			w.y = 0.02 + sin(t * PI) * arc * 0.012
 			_stage3d.call("move_pawn", w)
 	, 0.0, 1.0, dur)
@@ -565,6 +656,15 @@ func _enter_node(id: String) -> void:
 	var kind := String(node.get("kind", "event"))
 	var node_type := String(node.get("type", ""))
 	var label := String(node.get("label", ""))
+	# v0.142 T5 lock-and-key：走到凭证节点得毛皮，走到毛皮商人节点消费换强卡。
+	var token := String(node.get("token", ""))
+	if token == "grant_fur" and GameState.fur_tokens() == 0:
+		GameState.add_fur_token(1)
+		_toast("拾得【古旧毛皮】——某处商人会认它。")
+	elif token == "shop_fur" and GameState.fur_tokens() > 0:
+		if GameState.spend_fur_token():
+			_grant_fur_reward()
+			_toast("用【古旧毛皮】换到一张稀有卡！")
 	match kind:
 		"boss", "final":
 			_open_battle(node_type, label, true)
@@ -888,6 +988,16 @@ func _on_clear_back() -> void:
 func _toast(msg: String) -> void:
 	_status.text = msg
 
+## v0.142 T5：lock-key 支线兑现——毛皮换一张稀有卡（渡鸦，原作语感"毛皮换飞鸟"）。
+func _grant_fur_reward() -> void:
+	if GameState.deck_editor == null or GameState.deck_editor.collection == null:
+		return
+	if not GameState.deck_editor.collection.can_add():
+		return
+	var CardInst := preload("res://core/CardInstance.gd")
+	var card = CardInst.new("raven")
+	GameState.deck_editor.collection.add(card)
+
 # ---------- 存档 ----------
 func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
 	# v0.137：翻页时用新建的下一章 MapGraph 写档（默认当前 _map）。
@@ -909,6 +1019,7 @@ func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
 		"map_weather": GameState.map_weather.duplicate(true),  # v0.88 读档沿用本图天气
 		"run_items": GameState.items_save_data(),  # v0.124 消耗品背包随档往返
 		"run_chips": GameState.chips(),  # v0.127 筹码随档往返
+		"run_fur_tokens": GameState.fur_tokens(),  # v0.142 lock-key 毛皮凭证随档往返
 		"deck": loadout.get("deck", []),
 		"collection": loadout.get("collection", []),
 	}
@@ -949,6 +1060,9 @@ func _restore_progress() -> void:
 	# v0.127 恢复筹码（旧档无此字段则保持 begin_run 的 0）
 	if st.has("run_chips"):
 		GameState.run_chips = maxi(0, int(st.get("run_chips", 0)))
+	# v0.142 恢复 lock-key 毛皮凭证（旧档无此字段保持 0）
+	if st.has("run_fur_tokens"):
+		GameState.run_fur_tokens = maxi(0, int(st.get("run_fur_tokens", 0)))
 	# 用存档里可能的牌组覆盖（读档入口已恢复过一次，这里兜底一致）
 	if st.has("deck") or st.has("collection"):
 		GameState.deck_editor = DeckEditor.from_save({
@@ -990,8 +1104,12 @@ class NodeIconButton extends Button:
 					var fz3 := 12
 					var tw3 := font3.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fz3).x
 					var col3 := Color("ffe9a8") if state == "reachable" else Color("d8cdb4", 0.8)
-					# 文字带深色描边长条底，保证在任何纸色上都可读
-					draw_rect(Rect2(c.x - tw3 * 0.5 - 5, size.y - 16, tw3 + 10, 15), Color("1a1108", 0.66), true)
+					var bar := Rect2(c.x - tw3 * 0.5 - 5, size.y - 16, tw3 + 10, 15)
+					# v0.142 T1：标签底条染节点语义色（淡）——2D 回退模式也有色彩编码
+					draw_rect(bar, Color("1a1108", 0.72), true)
+					var accent: Color = MapGraph.node_color(icon_type)
+					accent.a = 0.55
+					draw_rect(Rect2(bar.position.x, bar.end.y - 2.0, bar.size.x, 2.0), accent, true)
 					draw_string(font3, Vector2(c.x - tw3 * 0.5, size.y - 5), label_text,
 						HORIZONTAL_ALIGNMENT_LEFT, -1, fz3, col3)
 			return

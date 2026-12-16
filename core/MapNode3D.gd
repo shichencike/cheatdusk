@@ -5,6 +5,7 @@ extends Node3D
 ## 顶面造型 + 侧面厚度 + 自发光 + 石座投影体现实体感。
 
 const F := preload("res://core/Stage3DFactory.gd")
+const MapGraph := preload("res://core/MapGraph.gd")
 
 # 主题色（与 MapArt.THEMES 对齐）——v0.141 提亮：暗桌面上石座必须比背景亮才跳得出。
 const STONE := Color("8a8172")
@@ -23,9 +24,19 @@ const BONE := Color("efe6cc")
 static func create(type: String, theme: String = "plague", fine: bool = true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "NodeEntity"
+	root.set_meta("node_type", type)              # v0.142 T1：供 apply_state 尺寸分级读取
+	var tint: Color = MapGraph.node_color(type)   # v0.142 T1：节点语义色
 	# 通用石座（俯视下先看到它，给"钉在纸上的实体"感）——加微弱自发光，暗桌面上仍可辨。
 	F.make_cylinder(root, Vector3(0, 0.055, 0), 0.30, 0.11, STONE_D, Color("2a2418"), 10)
 	F.make_cylinder(root, Vector3(0, 0.12, 0), 0.255, 0.03, STONE, Color("3a3224"), 10)
+	# v0.142 T1：主题色座环——俯视第一眼靠颜色分辨节点类型（治"尺寸颜色无区分"）。
+	var ring := F.make_cylinder(root, Vector3(0, 0.14, 0), 0.285, 0.014, tint, tint, 14)
+	ring.name = "TypeRing"
+	var ring_mat := ring.material_override as StandardMaterial3D
+	if ring_mat != null:
+		ring_mat.emission_enabled = true
+		ring_mat.emission = tint
+		ring_mat.emission_energy_multiplier = 0.55
 	# 投影暗盘（贴纸面，强化坐落感）
 	var shadow := F.make_cylinder(root, Vector3(0, 0.021, 0), 0.34, 0.006, Color("1a1108", 0.55), Color(0,0,0,0), 12)
 	shadow.name = "Shadow"
@@ -42,7 +53,21 @@ static func create(type: String, theme: String = "plague", fine: bool = true) ->
 		_:           _build_question(root)
 	if fine:
 		_fine_details(root, type)
+	# v0.142 T1：顶部主题色标识（俯视下"这格是什么"一眼可读，对应原作戴面具的角色感）。
+	_add_tint_crest(root, type, tint)
 	return root
+
+## 节点顶部的语义色小旗/宝珠——不同 tier 用不同高度，强化分量差异。
+static func _add_tint_crest(root: Node3D, type: String, tint: Color) -> void:
+	var tier := MapGraph.node_tier(type)
+	var y := 0.70 + float(tier) * 0.10
+	if tier >= 2:
+		# 精英/首领：顶部悬一颗主题色宝珠（发光）
+		F.make_sphere(root, Vector3(0, y, 0), 0.055, tint, tint)
+	else:
+		# 普通格：一面小型主题色三角旗，斜插在石座侧
+		var flag := F.make_box(root, Vector3(0.0, 0.62, 0.0), Vector3(0.13, 0.10, 0.02), tint, tint)
+		flag.rotation.z = 0.18
 
 static func _build_start(root: Node3D) -> void:
 	F.make_cylinder(root, Vector3(0, 0.30, 0), 0.10, 0.36, STONE, Color(0,0,0,0), 8)
@@ -162,7 +187,7 @@ static func apply_state(root: Node3D, state: String) -> void:
 			mat.emission_energy_multiplier = 0.0
 		_:
 			ring.visible = false
-	# 基准放大 1.28：原尺寸在斜俯视下辨识度低；current 再加成、locked 回收。
-	# locked/visited 靠降 emission + 缩放区分（3D 无法用 modulate 统一压暗）。
-	var base := 1.28
+	# v0.142 T1：尺寸分级——Boss/精英显著更大，一眼看出分量（治所有节点一样大的蛛网感）。
+	var type_str := String(root.get_meta("node_type", "event"))
+	var base := 1.22 * MapGraph.node_scale(type_str)
 	root.scale = Vector3.ONE * (base * 1.08 if state == "current" else (base if state == "reachable" else base * 0.93))

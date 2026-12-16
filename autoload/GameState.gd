@@ -28,6 +28,11 @@ var map_weather: Dictionary = {}
 ## 与卡牌背包(DeckEditor.collection)是两个独立系统：这里存道具 id，那里存 CardInstance。
 var run_items: Array = []
 
+## v0.142 T5 lock-and-key 支线：本局从「陷阱/捕兽节点」获得的毛皮凭证（章节级携带物），
+## 拿到后可在后续「毛皮商人」节点换一张强力卡。与原作「捕兽人毛皮→商人」同构。
+## 与 run_items(消耗品)、run_chips(筹码) 是独立资源线；随存档往返。
+var run_fur_tokens: int = 0
+
 ## v0.127 本局筹码（跨战斗持久）——原作「过量伤害=牙齿砝码」的结晶，本作改称筹码、
 ## 形制借鉴赌场筹码。每场战斗胜利时把打上天平的溢出伤害量结晶为筹码，累计到本局；
 ## 商人节点（赌场柜台）处花筹码买道具/卡牌。战败不入账；新开一局从 0 开始。
@@ -80,6 +85,7 @@ func reset_run() -> void:
 	map_weather = {}
 	run_items = []
 	run_chips = 0
+	run_fur_tokens = 0
 	deck_editor = null
 	run_candles = -1
 	illusion_candles = 0
@@ -95,6 +101,7 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	chapter_index = 0
 	run_items = []   # v0.124 每局消耗品背包从空开始，靠背包客节点获取
 	run_chips = 0    # v0.127 每局筹码从 0 开始，靠战斗溢出伤害结晶
+	run_fur_tokens = 0  # v0.142 lock-key 支线：毛皮凭证从 0 开始
 	# v0.109 本局蜡烛初值：普通/困难 2 支，「独烛」加注压到 1 支。
 	# v0.129 极限难度：真烛锁死 1 根（设计文档 8.10），无法点亮第二根。
 	run_candles = maxi(1, int(wager.get_effect("candles", 2)))
@@ -212,6 +219,20 @@ func consume_items(used: Array) -> Array:
 
 func items_save_data() -> Array:
 	return run_items.duplicate()
+
+## v0.142 T5 lock-key：毛皮凭证的存取（随存档往返）。
+func add_fur_token(amount: int = 1) -> int:
+	run_fur_tokens = maxi(0, run_fur_tokens + maxi(0, amount))
+	return run_fur_tokens
+
+func spend_fur_token() -> bool:
+	if run_fur_tokens <= 0:
+		return false
+	run_fur_tokens -= 1
+	return true
+
+func fur_tokens() -> int:
+	return maxi(0, run_fur_tokens)
 
 func restore_items(data: Variant) -> void:
 	if typeof(data) != TYPE_ARRAY:
