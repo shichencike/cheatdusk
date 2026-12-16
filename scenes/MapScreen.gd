@@ -69,9 +69,12 @@ func _ensure_stage3d() -> void:
 	_stage3d.name = "MapStage3D"
 	add_child(_stage3d)
 	move_child(_stage3d, 0)
-	# 纸面/按钮/路径让位：2D 纸内容改半透明，露出 3D 卷轴纸面
+	# v0.141：3D 实体化后，2D 纸底/路径/松树全部让位（隐藏），只留透明节点热区 + HUD。
 	if _paper != null:
-		_paper.queue_redraw()
+		_paper.visible = false
+	for pr in _paths:
+		if pr != null and is_instance_valid(pr):
+			pr.visible = false
 	# 立体棋子落到当前节点；隐藏 2D 棋子避免重叠（纯 2D 回退时仍显示）
 	if _piece != null:
 		_piece.visible = false
@@ -83,6 +86,75 @@ func _ensure_stage3d() -> void:
 		crt.name = "CRTOverlay"
 		add_child(crt)
 	_log_map("地图 3D 舞台已加载")
+	# v0.141：把 2D 布局的节点/松树/路径反投影成 3D 世界坐标，生成实体内容
+	_build_3d_content()
+
+## v0.141：把当前章节的 2D 地图布局转成 3D 实体内容。
+## 用固定逻辑坐标（viewport 锁 1280×720，map_area 顶栏 62/底栏 70 → 1280×588），
+## 不依赖延迟挂载时尚未稳定的 _map_area.size——否则 3D 实体会算到视口外。
+func _build_3d_content() -> void:
+	if _stage3d == null or _chapter.is_empty():
+		return
+	var vp := get_viewport_rect().size
+	if vp.x < 100.0:
+		vp = Vector2(1280.0, 720.0)
+	var area := Vector2(vp.x, maxf(100.0, vp.y - 132.0))
+	var top_off := (vp.y - area.y) * 0.5   # 顶栏高度（=62 @720）
+	var theme := String(_chapter.get("theme", "plague"))
+	# 逻辑点 p（MAP_W×MAP_H 坐标）→ 屏幕像素（相对整个视口）
+	var to_screen := func(p: Vector2) -> Vector2:
+		return Vector2(p.x / MAP_W * area.x, p.y / MAP_H * area.y) + Vector2(0, top_off)
+	var nodes: Array = []
+	for entry in _chapter.get("layout", []):
+		var id := String(entry[0])
+		var node: Dictionary = _map._node(id) if _map != null else {}
+		var world := _screen_to_map_world(to_screen.call(_place(id)))
+		var state := "locked"
+		if _map != null:
+			if id == _map.current_id:
+				state = "current"
+			elif _map.is_reachable(id):
+				state = "reachable"
+			elif _map.visited.has(id):
+				state = "visited"
+		nodes.append({"id": id, "type": String(node.get("type", "event")),
+			"theme": theme, "world": world, "state": state})
+	# 松树：复用 MapArt 的固定散布，反投影到纸面；避开节点带（离所有节点太近的跳过）
+	var trees: Array = []
+	var node_locs: Array = []
+	for entry in _chapter.get("layout", []):
+		node_locs.append(to_screen.call(_place(String(entry[0]))))
+	for t in MapArt.tree_positions(38):
+		var p := Vector2(float(t[0]) * 10.0 * area.x / MAP_W, float(t[1]) * 6.2 * area.y / MAP_H)
+		var too_close := false
+		for nl in node_locs:
+			if p.distance_to(nl) < 34.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		trees.append(_screen_to_map_world(Vector2(p.x, p.y + top_off)))
+	# 路径：贝塞尔采样成短线段，贴纸面刻痕
+	var paths: Array = []
+	for entry in _chapter.get("layout", []):
+		var fa: Vector2 = to_screen.call(_place(String(entry[0])))
+		for nid in entry[4]:
+			var ba: Vector2 = to_screen.call(_place(String(nid)))
+			var ctrl_map := MapArt.path_control(_place(String(entry[0])), _place(String(nid)))
+			var ctrl := Vector2(ctrl_map.x / MAP_W * area.x, ctrl_map.y / MAP_H * area.y) + Vector2(0, top_off)
+			var prev := _screen_to_map_world(fa)
+			for i in range(1, 13):
+				var t := float(i) / 12.0
+				var scr := MapArt.bezier(fa, ctrl, ba, t)
+				var cur := _screen_to_map_world(scr)
+				paths.append([prev, cur])
+				prev = cur
+	_stage3d.call("build_map_content", nodes, trees, paths)
+	# 3D 实体已就位 → 按钮退为透明热区（此前 _refresh 在 stage 延迟挂载前跑过，flat3d 仍是 false）
+	for id in _node_buttons.keys():
+		var b: NodeIconButton = _node_buttons[id]
+		b.flat3d = true
+		b.queue_redraw()
 
 func _log_map(msg: String) -> void:
 	var logger := get_node_or_null("/root/Logger")
@@ -368,7 +440,11 @@ func _refresh() -> void:
 		else:
 			btn.state = "locked"
 		btn.disabled = (id != _map.current_id and not _map.is_reachable(id))
+		btn.flat3d = (_stage3d != null)
 		btn.queue_redraw()
+		# v0.141：3D 实体同步状态（可达金环/当前抬升/锁定压暗）
+		if _stage3d != null:
+			_stage3d.call("set_node_state", id, btn.state)
 	# 棋子落在当前节点上方（小兵自绘锚点在底部中心）
 	if _piece != null:
 		var pl := _map_to_local(_place(_map.current_id))
@@ -889,6 +965,7 @@ class NodeIconButton extends Button:
 	var icon_type: String = "event"
 	var label_text: String = ""
 	var state: String = "locked"   # current / reachable / visited / locked
+	var flat3d: bool = false       # v0.141：3D 实体模式下只画文字，不画 2D 圆片
 	var _pulse: float = 0.0
 
 	func _ready() -> void:
@@ -897,13 +974,27 @@ class NodeIconButton extends Button:
 		set_process(true)
 
 	func _process(delta: float) -> void:
-		if state == "reachable":
+		if state == "reachable" and not flat3d:
 			_pulse += delta * 2.2
 			queue_redraw()
 
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		var c := r.get_center()
+		# v0.141：3D 实体模式——按钮退为透明热区，只画可达/首领的文字标签，
+		# 造型/光环由下方 3D 实体负责，避免 2D 圆片盖住立体造型。
+		if flat3d:
+			if state == "reachable" or state == "visited" or icon_type.contains("boss") or icon_type == "final_boss":
+				if not label_text.is_empty():
+					var font3: Font = ThemeDB.fallback_font
+					var fz3 := 12
+					var tw3 := font3.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fz3).x
+					var col3 := Color("ffe9a8") if state == "reachable" else Color("d8cdb4", 0.8)
+					# 文字带深色描边长条底，保证在任何纸色上都可读
+					draw_rect(Rect2(c.x - tw3 * 0.5 - 5, size.y - 16, tw3 + 10, 15), Color("1a1108", 0.66), true)
+					draw_string(font3, Vector2(c.x - tw3 * 0.5, size.y - 5), label_text,
+						HORIZONTAL_ALIGNMENT_LEFT, -1, fz3, col3)
+			return
 		var radius := mini(size.x, size.y) * 0.42
 		var dim := (state == "locked" or state == "visited")
 		# 可达脉冲光环
