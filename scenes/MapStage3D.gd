@@ -162,6 +162,9 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 	var col_locked := Color("6a6458", 0.42)
 	var col_lit := Color("e8c14a", 0.95)
 	var col_done := Color("d9b454", 0.85)
+	# v0.144 换本：原作路径是「纸上断续的墨色虚线刻痕」，不是连续发光实线。
+	# 每个传入的短线小节段做 60% 实 / 40% 空——从俯视看是虚线。锁定时用墨黑，
+	# 可达/已走才染金，保持三态语义。
 	for seg in paths:
 		if not (seg is Array) or seg.size() < 2:
 			continue
@@ -169,16 +172,11 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 		var b: Vector3 = seg[1]
 		var from_id := String(seg[2]) if seg.size() > 2 else ""
 		var to_id := String(seg[3]) if seg.size() > 3 else ""
-		var mid := (a + b) * 0.5
 		var dir := b - a
 		var len := dir.length()
-		if len < 0.01:
+		if len < 0.005:
 			continue
-		var m := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(len, 0.006, 0.022)
-		m.mesh = box
-		# 边状态：源点是 visited/current → 已走或从当前出发；目标可达 → 亮。
+		# 边状态：目标可达 → 亮；两端都已走 → 金实；否则墨色锁定。
 		var fs := String(edge_states.get(from_id, "locked"))
 		var ts := String(edge_states.get(to_id, "locked"))
 		var col := col_locked
@@ -188,13 +186,22 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 			is_lit = true
 		elif fs in ["current", "visited"] and ts in ["current", "visited"]:
 			col = col_done
+		# 虚线：这一小节只在前 58% 落笔，后段留白
+		var dash_len := len * 0.58
+		if dash_len < 0.01:
+			continue
+		var dash_center := a + dir * 0.29
+		var m := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(dash_len, 0.006, 0.020)
+		m.mesh = box
 		var mat := Factory.make_material(col, 0.95)
 		mat.emission_enabled = is_lit
 		if is_lit:
 			mat.emission = col_lit
 			mat.emission_energy_multiplier = 0.8
 		m.material_override = mat
-		m.position = Vector3(mid.x, 0.026, mid.z)
+		m.position = Vector3(dash_center.x, 0.026, dash_center.z)
 		m.rotation.y = -atan2(dir.z, dir.x)
 		_content.add_child(m)
 		_path_segments.append([m, is_lit])

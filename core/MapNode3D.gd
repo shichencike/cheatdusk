@@ -26,24 +26,23 @@ static func create(type: String, theme: String = "plague", fine: bool = true) ->
 	root.name = "NodeEntity"
 	root.set_meta("node_type", type)              # v0.142 T1：供 apply_state 尺寸分级读取
 	var tint: Color = MapGraph.node_color(type)   # v0.142 T1：节点语义色
-	# 通用石座（俯视下先看到它，给"钉在纸上的实体"感）——加微弱自发光，暗桌面上仍可辨。
-	F.make_cylinder(root, Vector3(0, 0.055, 0), 0.30, 0.11, STONE_D, Color("2a2418"), 10)
-	F.make_cylinder(root, Vector3(0, 0.12, 0), 0.255, 0.03, STONE, Color("3a3224"), 10)
-	# v0.142 T1：主题色座环——俯视第一眼靠颜色分辨节点类型（治"尺寸颜色无区分"）。
-	var ring := F.make_cylinder(root, Vector3(0, 0.14, 0), 0.285, 0.014, tint, tint, 14)
+	# v0.144 骨架换本：原作节点是「直接立在纸上的实物」，没有统一圆石座、没有彩色光环。
+	# 去掉通用石座与顶部小旗；只留一层贴地淡影给坐落感，物件本体从纸面长出来。
+	var shadow := F.make_cylinder(root, Vector3(0, 0.014, 0), 0.22, 0.005, Color("1a1108", 0.42), Color(0,0,0,0), 12)
+	shadow.name = "Shadow"
+	# 语义色刻痕圈：贴地的细环（原作纸上画的路径刻痕语言），兼作 v0.142 暗灯三态载体。
+	# 不再悬在半空发光——它现在是"钉在纸上的一圈墨痕"，不是 UI 光环。
+	var ring := F.make_cylinder(root, Vector3(0, 0.020, 0), 0.30, 0.008, tint, tint, 16)
 	ring.name = "TypeRing"
 	var ring_mat := ring.material_override as StandardMaterial3D
 	if ring_mat != null:
 		ring_mat.emission_enabled = true
 		ring_mat.emission = tint
-		ring_mat.emission_energy_multiplier = 0.55
-	# 投影暗盘（贴纸面，强化坐落感）
-	var shadow := F.make_cylinder(root, Vector3(0, 0.021, 0), 0.34, 0.006, Color("1a1108", 0.55), Color(0,0,0,0), 12)
-	shadow.name = "Shadow"
+		ring_mat.emission_energy_multiplier = 0.42
 	match type:
 		"start":     _build_start(root)
-		"battle":    _build_swords(root, false)
-		"elite":     _build_swords(root, true)
+		"battle":    _build_mask_ambush(root, false)   # v0.144：战斗点=莱西面具伏击点
+		"elite":     _build_mask_ambush(root, true)
 		"campfire", "steam_room", "graveyard": _build_campfire(root, type)
 		"lightning": _build_lightning(root)
 		"magic_circle": _build_magic_circle(root)
@@ -53,21 +52,50 @@ static func create(type: String, theme: String = "plague", fine: bool = true) ->
 		_:           _build_question(root)
 	if fine:
 		_fine_details(root, type)
-	# v0.142 T1：顶部主题色标识（俯视下"这格是什么"一眼可读，对应原作戴面具的角色感）。
-	_add_tint_crest(root, type, tint)
 	return root
 
-## 节点顶部的语义色小旗/宝珠——不同 tier 用不同高度，强化分量差异。
-static func _add_tint_crest(root: Node3D, type: String, tint: Color) -> void:
-	var tier := MapGraph.node_tier(type)
-	var y := 0.70 + float(tier) * 0.10
-	if tier >= 2:
-		# 精英/首领：顶部悬一颗主题色宝珠（发光）
-		F.make_sphere(root, Vector3(0, y, 0), 0.055, tint, tint)
-	else:
-		# 普通格：一面小型主题色三角旗，斜插在石座侧
-		var flag := F.make_box(root, Vector3(0.0, 0.62, 0.0), Vector3(0.13, 0.10, 0.02), tint, tint)
-		flag.rotation.z = 0.18
+## v0.144：莱西面具伏击点 —— 原作战斗点不是"交叉双剑图标"，而是插在纸上的
+## 木雕面具（苍白脸+黑洞眼+缝合嘴+藤蔓），走近才认出是埋伏。程序化低模、零外部资源。
+static func _build_mask_ambush(root: Node3D, elite: bool) -> void:
+	var face := Color("d9cfb4")       # 骨白/苍白木脸
+	var face_d := Color("a89a7e")
+	var void_col := Color("1a1510")   # 眼窝黑洞
+	var vine := Color("5f6b3a")       # 枯藤
+	# 插在地里的木桩（面具立起来）
+	F.make_cylinder(root, Vector3(0, 0.18, 0), 0.045, 0.36, WOOD_D, Color(0,0,0,0), 6)
+	# 面具脸：压扁的球，微微后仰
+	var head := F.make_sphere(root, Vector3(0, 0.44, 0.0), 0.20, face)
+	head.scale = Vector3(0.62, 1.0, 0.42)
+	head.rotation.x = -0.12
+	# 下巴尖（倒锥，莱西面具的尖颌）
+	var jaw := F.make_cone(root, Vector3(0, 0.29, 0.01), 0.115, 0.20, face_d, Color(0,0,0,0), 8)
+	jaw.rotation.x = PI
+	# 两只深陷眼窝（黑洞 + 精英燃红点）
+	for sx in [-1.0, 1.0]:
+		var eye := F.make_sphere(root, Vector3(sx * 0.088, 0.47, -0.10), 0.055, void_col)
+		eye.scale = Vector3(1.0, 0.8, 0.4)
+		if elite:
+			F.make_sphere(root, Vector3(sx * 0.088, 0.47, -0.124), 0.026, RUBY, RUBY)
+		else:
+			F.make_sphere(root, Vector3(sx * 0.088, 0.47, -0.124), 0.020, Color("c8622e"), Color("c8622e"))
+	# 缝合的嘴：一道横缝 + 几针交叉线
+	F.make_box(root, Vector3(0, 0.35, -0.105), Vector3(0.17, 0.018, 0.012), void_col)
+	for i in range(3):
+		var st: MeshInstance3D = F.make_box(root, Vector3(-0.055 + i * 0.055, 0.35, -0.112), Vector3(0.010, 0.06, 0.010), face_d)
+		st.rotation.z = 0.5 if i % 2 == 0 else -0.5
+	# 头顶枯藤/双角（精英更大更凶）
+	for sx in [-1.0, 1.0]:
+		var horn: MeshInstance3D = F.make_cone(root, Vector3(sx * 0.10, 0.66, 0.0), 0.045, 0.20 if elite else 0.14, vine)
+		horn.rotation.z = sx * -0.42
+	if elite:
+		# 精英额外一圈骨牙项圈，分量感
+		for i in range(7):
+			var a := float(i) / 7.0 * TAU
+			F.make_cone(root, Vector3(cos(a) * 0.17, 0.30, sin(a) * 0.17), 0.025, 0.09, BONE)
+	# 面具两侧垂下的枯藤须
+	for sx in [-1.0, 1.0]:
+		var t: MeshInstance3D = F.make_box(root, Vector3(sx * 0.19, 0.40, 0.0), Vector3(0.02, 0.22, 0.02), vine)
+		t.rotation.z = sx * 0.2
 
 static func _build_start(root: Node3D) -> void:
 	F.make_cylinder(root, Vector3(0, 0.30, 0), 0.10, 0.36, STONE, Color(0,0,0,0), 8)
