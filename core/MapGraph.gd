@@ -113,20 +113,33 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 	var skel: Array = []
 	var mirror := hash01(float(seed) * 0.37, 7.1) > 0.5
 	var fork_y := 54.0 + hash01(float(seed), 3.3) * 4.0   # 岔口高度微扰
-	# 0 起点(近端) 1 路面小物 2 岔口(骷髅) 3-4 左支 5-6 右支 7 汇合 8 boss前休整 9 boss(远端图腾)
-	skel.append(["start",     50, 88, [1], "", 0.95])
-	skel.append(["event",     50, 76, [2], "", 0.92])          # 路面小物：石堆/麻袋
-	skel.append(["event",     50, fork_y, [3, 5], "", 1.05])   # 菱形岔起点：骷髅 → 左a3/右a5
-	skel.append(["battle",    34, 46, [4], "", 1.0])           # 左支：面具伏击
-	skel.append(["campfire",  34, 32, [7], "", 0.9])           # 左支尽头：篝火 → 汇合a7
-	skel.append(["merchant",  66, 46, [6], "", 1.0])           # 右支：麻袋商人
-	skel.append(["elite",     66, 32, [7], "", 1.1])           # 右支尽头：精英捕兽夹 → 汇合a7
-	skel.append(["battle",    50, 26, [8], "", 0.95])          # 汇合直路
-	skel.append(["campfire",  50, 22, [9], "", 0.9])           # boss 前休整
-	skel.append([boss_type,   50, 12, [], "", 1.5])            # 远端：图腾 boss
+	# v0.148：用户反馈"节点太少 + 路间隔太长"——一页从 10 节点扩到 16 节点，
+	# 把主路和两条岔支都拉长、间距压短，节点连成一条清晰可见的路（不是稀疏孤岛）。
+	# 0起点 1路面 2岔口(骷髅) 3-6左支 7-10右支 11汇合 12-14主路 15boss(远端图腾)
+	skel.append(["start",     50, 90, [1], "", 0.95])
+	skel.append(["event",     50, 81, [2], "", 0.92])          # 路面小物：石堆/麻袋
+	skel.append(["event",     50, 70, [3, 7], "", 1.05])       # 菱形岔起点：骷髅 → 左a3/右a7
+	# 左支（x≈34）：面具伏击 → 篝火 → 石堆 → 面具 → 汇合a11
+	skel.append(["battle",    36, 61, [4], "", 1.0])
+	skel.append(["campfire",  30, 52, [5], "", 0.9])
+	skel.append(["event",     36, 43, [6], "", 0.92])
+	skel.append(["battle",    43, 34, [11], "", 1.0])
+	# 右支（x≈66）：麻袋商人 → 捕兽夹 → 图腾石 → 墓碑 → 汇合a11
+	skel.append(["merchant",  64, 61, [8], "", 1.0])
+	skel.append(["elite",     70, 52, [9], "", 1.1])
+	skel.append(["magic_circle", 64, 43, [10], "", 0.95])
+	skel.append(["graveyard", 57, 34, [11], "", 0.92])
+	# 汇合后主路加密：汇合 → 水房 → 篝火(boss前) → 路面 → boss
+	# v0.148 修正叠罗汉：y 只差 4~5 时若全挤在 x=50 一列，3D 物件投影会重叠；
+	# 改左右微蛇形（x 在 44~56 交替），即使纵向近也不叠，路还更有蜿蜒感。
+	skel.append(["event",     50, 30, [12], "", 0.95])         # 汇合点
+	skel.append(["campfire",  43, 25, [13], "", 0.9])
+	skel.append(["steam_room",57, 20, [14], "", 0.92])
+	skel.append(["campfire",  43, 15, [15], "", 0.9])          # boss 直接前驱=休整（原作 boss 前扎营）
+	skel.append([boss_type,   50, 10, [], "", 1.5])            # 远端：图腾 boss
 	# 镜像：seed 决定左右支对调（物件位置换边），拓扑不变，制造"两页摆设不同"。
 	if mirror:
-		var swap_pairs := [[3, 5], [4, 6]]
+		var swap_pairs := [[3, 7], [4, 8], [5, 9], [6, 10]]
 		for p in swap_pairs:
 			var a: int = p[0]
 			var b: int = p[1]
@@ -177,28 +190,28 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 		for e in layout:
 			if e.size() > 5:
 				e.remove_at(5)
-		# 强制索引 4 为篝火、索引 5 为商人，补 token
+		# 强制索引 4(左支篝火) 给毛皮、索引 7(右支商人) 认毛皮，补 token
 		layout[4][1] = "campfire"
-		layout[5][1] = "merchant"
+		layout[7][1] = "merchant"
 		layout[4].append("grant_fur")
-		layout[5].append("shop_fur")
-	# ---- 长夜加注（难度模式）：extra_nodes 个额外物件串成一条小支线，插在右支精英(a6)→汇合(a7)之间 ----
+		layout[7].append("shop_fur")
+	# ---- 长夜加注（难度模式）：extra_nodes 个额外物件串成一条小支线，插在右支尾(a10)→汇合(a11)之间 ----
 	# 保持"一页看完"的紧凑沙盘，只是这条支线更长、物件更多（对应长夜"路更长更险"）。
-	# 拓扑：a6 → [n10 → n11 → ...] → a7（原来是 a6→a7）。总节点 = 10 + extra_nodes。
+	# 拓扑：a10 → [n16 → n17 → ...] → a11（原来是 a10→a11）。总节点 = 16 + extra_nodes。
 	if extra_nodes > 0:
-		var tail_id := "%s%d" % [prefix, 6]     # 右支精英
-		var merge_id := "%s%d" % [prefix, 7]    # 汇合点
+		var tail_id := "%s%d" % [prefix, 10]    # 右支尾：墓碑
+		var merge_id := "%s%d" % [prefix, 11]   # 汇合点
 		var chain_ids: Array = []
 		var types_pool := ["event", "battle", "campfire", "magic_circle", "graveyard", "lightning"]
 		for k in range(extra_nodes):
-			var nid := "%s%d" % [prefix, 10 + k]
+			var nid := "%s%d" % [prefix, 16 + k]
 			chain_ids.append(nid)
 			var nt := String(types_pool[(k + seed) % types_pool.size()])
-			# 沿右支 x≈66 向中心收一点、y 在 a6(32) 与 a7(26) 之间细分，避免与既有节点重叠
-			var ny := 31.0 - float(k) * 0.8
-			var nx := 62.0 - float(k % 3) * 3.0
+			# 沿右支 x≈57 向中心收、y 在 a10(34) 与 a11(28) 之间细分，避免与既有节点重叠
+			var ny := 33.0 - float(k) * 0.6
+			var nx := 55.0 - float(k % 3) * 3.0
 			layout.append([nid, nt, nx, ny, []])
-		# 接线：tail(6) → chain[0] → ... → chain[last] → merge(7)
+		# 接线：tail(10) → chain[0] → ... → chain[last] → merge(11)
 		for e in layout:
 			if String(e[0]) == tail_id:
 				var nx0: Array = e[4]

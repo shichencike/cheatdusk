@@ -59,9 +59,8 @@ func build() -> void:
 	Factory.make_tabletop(self)
 	Factory.make_brass_corners(self)
 	_build_scroll()
-	Factory.make_candle(self, Vector3(-5.8, 0.0, 3.0))
-	if fine:
-		Factory.make_candle(self, Vector3(5.8, 0.0, 3.0))
+	# v0.148：删掉纸面左右两支穿帮白蜡烛（用户指出"两个蜡烛穿帮且不美观"）。
+	# 原作暖光来自桌角氛围烛光，不是摆在游戏沙盘纸面上的道具；点光 make_lights 保留供暖色照射。
 	Factory.make_lights(self)
 	# v0.141：地图专用柔和天光（不改共用工厂，避免影响战斗）——整张纸面均匀可读，
 	# 否则下半屏节点坐在暗桌面上、立体造型全部沉进黑里。Static 烘焙、无阴影。
@@ -166,42 +165,53 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 	var col_locked := Color("4a3720", 0.55)     # 淡墨刻痕
 	var col_lit := Color("241708", 0.95)        # 可达：浓墨
 	var col_done := Color("3a2a16", 0.80)       # 已走：中墨
+	# v0.148：用户反馈"路间隔太长、不像路"——旧法是每个贝塞尔小段画62%留38%，
+	# 段太碎、间隔随节点距离拉大。新法：把传入的小段按顺序连成折线，沿折线累计弧长，
+	# 每 DASH_PITCH 世界单位落一笔 DASH_LEN 的墨划——间隔恒定、连成一条清晰的小路。
+	var DASH_PITCH := 0.26   # 相邻墨划中心距（世界单位）
+	var DASH_LEN := 0.17     # 每划长度（留白约 0.09，短促密集=原作墨虚线）
+	var polyline: Array = []          # [Vector3...]
+	var edge_state_flags: Array = []  # 每个折线点对应的 lit 标记（画划时取段中点状态）
 	for seg in paths:
 		if not (seg is Array) or seg.size() < 2:
 			continue
 		var a: Vector3 = seg[0]
 		var b: Vector3 = seg[1]
-		var from_id := String(seg[2]) if seg.size() > 2 else ""
 		var to_id := String(seg[3]) if seg.size() > 3 else ""
-		var dir := b - a
-		var len := dir.length()
-		if len < 0.005:
-			continue
-		var fs := String(edge_states.get(from_id, "locked"))
 		var ts := String(edge_states.get(to_id, "locked"))
-		var col := col_locked
-		var is_lit := false
-		if ts == "reachable":
-			col = col_lit
-			is_lit = true
-		elif fs in ["current", "visited"] and ts in ["current", "visited"]:
-			col = col_done
-		# 短虚线：这一小节前 62% 落笔、后段留白；笔画加粗（宽 0.034）显墨线感。
-		var dash_len := len * 0.62
-		if dash_len < 0.01:
+		if polyline.is_empty():
+			polyline.append(a)
+			edge_state_flags.append(ts == "reachable")
+		if (b - polyline[polyline.size() - 1]).length() > 0.001:
+			polyline.append(b)
+			edge_state_flags.append(ts == "reachable")
+	# 沿折线均匀落墨划：dist_to_next 跨段累积，保证整条路的划间距恒定。
+	var dist_to_next := 0.0
+	for i in range(1, polyline.size()):
+		var p0: Vector3 = polyline[i - 1]
+		var p1: Vector3 = polyline[i]
+		var seg_len := (p1 - p0).length()
+		if seg_len < 0.001:
 			continue
-		var dash_center := a + dir * 0.31
-		var m := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(dash_len, 0.006, 0.034)
-		m.mesh = box
-		var mat := Factory.make_material(col, 0.95)
-		mat.emission_enabled = false   # 墨线不发光
-		m.material_override = mat
-		m.position = Vector3(dash_center.x, 0.026, dash_center.z)
-		m.rotation.y = -atan2(dir.z, dir.x)
-		_content.add_child(m)
-		_path_segments.append([m, is_lit])
+		var dir := (p1 - p0) / seg_len
+		var lit := bool(edge_state_flags[i])
+		var d := dist_to_next
+		while d <= seg_len:
+			var center := p0 + dir * d
+			var col := col_lit if lit else col_locked
+			var m := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(DASH_LEN, 0.006, 0.032)
+			m.mesh = box
+			var mat := Factory.make_material(col, 0.92)
+			mat.emission_enabled = false   # 墨线不发光
+			m.material_override = mat
+			m.position = Vector3(center.x, 0.026, center.z)
+			m.rotation.y = -atan2(dir.z, dir.x)
+			_content.add_child(m)
+			_path_segments.append([m, lit])
+			d += DASH_PITCH
+		dist_to_next = d - seg_len
 
 ## v0.147：可达墨线只做极轻微的呼吸浓淡（不发光）——原作是静态墨痕，
 ## 保留一丝呼吸仅作"下一步从这里走"的软引导，绝不恢复 StS 式发光灯串。
