@@ -7,6 +7,10 @@ extends Control
 
 const MAP_W := 1000.0
 const MAP_H := 620.0
+## v0.150 横向长卷：地图世界宽 = 视口宽 × 该倍数，镜头 cam_x 跟随棋子平移（不翻页）。
+const WORLD_W_SCALE := 1.85
+var _cam_x: float = 0.0             # 镜头左边缘在长卷世界中的像素 x
+var _world_w: float = 0.0           # 长卷世界像素宽（= 视口宽 × WORLD_W_SCALE）
 const MapArt := preload("res://core/MapArt.gd")
 const TF := preload("res://core/TextureForge.gd")
 const DeathCardWear := preload("res://core/DeathCardWear.gd")
@@ -30,7 +34,7 @@ var _walking: bool = false          # 棋子行走期间禁止点击（走到才
 
 # v0.76 阶段C：地图 3D 舞台（桌面+卷轴+立体棋子），2D 纸内容/节点按钮盖其上
 var _stage3d: Node3D = null
-var _use_3d_map: bool = true         # 一键回退：false 走纯 2D 地图
+var _use_3d_map: bool = false        # v0.150 原创地图走纯 2D 长卷；true 为旧 3D 舞台回退
 const Stage3DUtil := preload("res://core/Stage3DUtil.gd")
 
 func _ready() -> void:
@@ -94,6 +98,8 @@ func _ensure_stage3d() -> void:
 	_log_map("地图 3D 舞台已加载")
 	# v0.141：把 2D 布局的节点/松树/路径反投影成 3D 世界坐标，生成实体内容
 	_build_3d_content()
+	# v0.150：3D 挂载后按钮定位从「2D 长卷映射」切回「一屏映射」，与 3D 实体对齐。
+	_refresh()
 
 ## v0.141：把当前章节的 2D 地图布局转成 3D 实体内容。
 ## 用固定逻辑坐标（viewport 锁 1280×720，map_area 顶栏 62/底栏 70 → 1280×588），
@@ -216,6 +222,8 @@ func _on_resized() -> void:
 	if _map_area != null:
 		_map_area.position = Vector2(0, 62)
 		_map_area.size = Vector2(size.x, maxf(100.0, size.y - 132.0))
+		_world_w = size.x * WORLD_W_SCALE
+		_cam_x = clampf(_cam_x, 0.0, maxf(0.0, _world_w - _map_area.size.x))
 		for id in _node_buttons.keys():
 			var btn: NodeIconButton = _node_buttons[id]
 			btn.position = _map_to_local(_place(id)) - btn.size * 0.5
@@ -293,6 +301,7 @@ func _build_map_area() -> void:
 	_map_area.position = Vector2(0, 62)
 	_map_area.size = Vector2(size.x, maxf(100.0, size.y - 132.0))
 	add_child(_map_area)
+	_world_w = size.x * WORLD_W_SCALE
 	# 地图纸（自绘：羊皮纸 + 斑驳 + 松树 + 曲线虚线，跟随 _paper 展开动画）
 	_paper = MapCanvas.new()
 	_paper.name = "Paper"
@@ -350,32 +359,34 @@ class MapCanvas extends Control:
 		var theme := String(chapter.get("theme", "plague"))
 		var paper := MapArt.paper_color(theme)
 		var leaf := MapArt.leaf_color(theme)
-		# 羊皮纸底（单张大纹理拉伸，避免平铺接缝；主题色调制）
+		var cam_x: float = float(host.get("_cam_x"))
+		var world_w: float = float(host.get("_world_w"))
+		# v0.150 横向长卷：一张长羊皮纸铺满 world_w，镜头只露出其中一段（x 从 -cam_x 起）。
 		var parch: Texture2D = TF.parchment(512, 512, 23)
-		# 3D 舞台下纸底半透明，让 3D 桌面/卷轴纸面透出；纯 2D 回退时不透明
 		var paper_alpha := 0.42 if host.get("_stage3d") != null else 1.0
 		paper.a = paper_alpha
-		draw_texture_rect(parch, Rect2(Vector2.ZERO, size), false, paper)
-		# 纸边虚线框（JS .pm-paper-edge）
-		var edge := Rect2(10, 10, size.x - 20, size.y - 20)
-		draw_rect(edge, Color(MapArt.PAPER_EDGE, 0.6), false, 2.0)
-		# 松树散布（固定伪随机，跟随纸尺寸缩放；t[0]/t[1] 是 0-100，先映射到 1000×620）
-		var sx := size.x / MAP_W
+		draw_texture_rect(parch, Rect2(-cam_x, 0, world_w, size.y), false, paper)
+		# 纸卷两端木色竖线（长卷左右边界，随镜头移动）
+		draw_rect(Rect2(-cam_x + 6, 10, 3, size.y - 20), Color(MapArt.PAPER_EDGE, 0.6), true)
+		draw_rect(Rect2(-cam_x + world_w - 9, 10, 3, size.y - 20), Color(MapArt.PAPER_EDGE, 0.6), true)
+		# 松树散布（映射整张长卷；t[0]/t[1] 是 0-100）
+		var sx := world_w / MAP_W
 		var sy := size.y / MAP_H
-		for t in MapArt.tree_positions(46):
-			var p := Vector2(float(t[0]) * 10.0 * sx, float(t[1]) * 6.2 * sy)
+		# v0.150 原创路线图：松树退为边缘点缀（14 棵），让六色节点路线成为绝对主体。
+		for t in MapArt.tree_positions(14):
+			var p := Vector2(float(t[0]) / 100.0 * world_w - cam_x, float(t[1]) / 100.0 * MAP_H * sy)
 			var sc := float(t[2]) * minf(sx, sy) * 1.05
 			MapArt.draw_pine(self, p, sc, leaf)
-		# 曲线虚线路径（贝塞尔，照 JS _pathCurve）
+		# 曲线虚线路径（贝塞尔）——与节点按钮共用 _place→world→减镜头的映射，保证对齐
 		var layout: Array = chapter.get("layout", [])
 		for entry in layout:
 			var from := Vector2(float(entry[2]) / 100.0 * MAP_W, float(entry[3]) / 100.0 * MAP_H)
-			var a := Vector2(from.x * sx, from.y * sy)
+			var a := Vector2(from.x * sx - cam_x, from.y * sy)
 			for nid in entry[4]:
 				var to: Vector2 = host.call("_place", String(nid))
-				var b := Vector2(to.x / MAP_W * size.x, to.y / MAP_H * size.y)
+				var b := Vector2(to.x * sx - cam_x, to.y * sy)
 				var ctrl_map := MapArt.path_control(from, to)
-				var ctrl := Vector2(ctrl_map.x * sx, ctrl_map.y * sy)
+				var ctrl := Vector2(ctrl_map.x * sx - cam_x, ctrl_map.y * sy)
 				MapArt.draw_dashed_curve(self, a, ctrl, b, Color("6a5a3a", 0.85))
 		# v0.142 T1 图例改由独立 LegendBar（根节点 HUD）绘制——3D 模式隐藏 _paper，
 		# 图例若画在纸里会一起消失（v0.142 实测：图例永远不显示）。
@@ -383,17 +394,8 @@ class MapCanvas extends Control:
 ## v0.142 T1 修复·独立图例条：挂在 MapScreen 根节点，不随 3D 模式隐藏的 _paper 消失。
 ## 桌面上的"牌局说明卡"——把颜色词汇直接摆出来，不逼玩家猜图标。
 class LegendBar extends Control:
-	## v0.148：原作没有 UI 图例条，但节点改成纯墨符号后玩家需要一张"桌上说明卡"。
-	## 做成右下角一小块羊皮纸卡片，逐行画墨符号小样 + 中文名——像摊在桌角的牌局说明，不抢沙盘。
-	const ROWS: Array = [
-		["battle", "战斗·面具"],
-		["campfire", "休整·篝火"],
-		["merchant", "商人·钱袋"],
-		["event", "未知·石堆"],
-		["lightning", "试炼·雷"],
-		["boss", "首领·骷髅"],
-	]
-
+	## v0.150 原创六色对照表：右下角羊皮纸卡，六行「色底圆 + 图标小样 + 中文名」。
+	## 一眼认色=认类型；认不出看这张卡。数据来自 MapGraph.legend_2d()。
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -404,23 +406,26 @@ class LegendBar extends Control:
 		var icon_r := 10.0
 		var pad := 10.0
 		var label_gap := icon_r * 2.0 + 8.0
+		var rows: Array = MapGraph.legend_2d()
 		var max_tw := 0.0
-		for row in ROWS:
-			max_tw = maxf(max_tw, font.get_string_size(String(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz)).x)
+		for row in rows:
+			max_tw = maxf(max_tw, font.get_string_size(String(row.get("label", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz)).x)
 		var w := pad * 2.0 + label_gap + max_tw
-		var h := pad * 2.0 + lh * float(ROWS.size())
-		# 右下角，状态栏（底部 52px）正上方，离右/下各留 12px。
+		var h := pad * 2.0 + lh * float(rows.size())
 		var x0 := size.x - w - 12.0
 		var y0 := size.y - 52.0 - h - 10.0
-		# 羊皮纸卡片底 + 木色描边（桌上说明卡质感）
-		draw_rect(Rect2(x0, y0, w, h), Color("d8c79c", 0.90), true)
+		draw_rect(Rect2(x0, y0, w, h), Color("d8c79c", 0.92), true)
 		draw_rect(Rect2(x0, y0, w, h), Color("6b4520", 0.85), false, 1.5)
 		draw_rect(Rect2(x0 + 3, y0 + 3, w - 6, h - 6), Color("8a6c34", 0.35), false, 1.0)
 		var cy := y0 + pad + lh * 0.5
-		for row in ROWS:
+		for row in rows:
+			var col: Color = row.get("color", Color("bdc3c7"))
 			var c := Vector2(x0 + pad + icon_r, cy)
-			MapArt.draw_node_icon(self, c, icon_r, String(row[0]), false)
-			draw_string(font, Vector2(x0 + pad + label_gap, cy + fsz * 0.35), String(row[1]),
+			draw_circle(c, icon_r, col)
+			draw_arc(c, icon_r, 0.0, TAU, 16, Color("2b1d0e", 0.8), 1.2)
+			var ico := "battle" if String(row.get("key", "")) == "boss" else String(row.get("key", ""))
+			MapArt.draw_node_icon_tinted(self, c, icon_r * 0.72, ico, Color("241708", 0.9), Color("f4e7c4"))
+			draw_string(font, Vector2(x0 + pad + label_gap, cy + fsz * 0.35), String(row.get("label", "")),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz), Color("3a2a16"))
 			cy += lh
 
@@ -491,7 +496,15 @@ func _place(id: String) -> Vector2:
 
 func _map_to_local(p: Vector2) -> Vector2:
 	var area := _map_area.size
-	return Vector2(p.x / MAP_W * area.x, p.y / MAP_H * area.y)
+	# v0.150：纯 2D 长卷用 world_w - 镜头；3D 回退保持旧的一屏映射（与 3D 实体对齐）。
+	if _stage3d != null:
+		return Vector2(p.x / MAP_W * area.x, p.y / MAP_H * area.y)
+	return Vector2(p.x / MAP_W * _world_w - _cam_x, p.y / MAP_H * area.y)
+
+## 把镜头平移到让指定逻辑 x 落在视口的目标比例处（0=左缘 1=右缘），并夹在世界范围内。
+func _pan_camera_to(world_x: float, anchor: float = 0.38) -> void:
+	var view_w: float = _map_area.size.x
+	_cam_x = clampf(world_x - view_w * anchor, 0.0, maxf(0.0, _world_w - view_w))
 
 func _draw_paths(layout: Array) -> void:
 	# 所有短划装进一个容器，展开时整体淡入（避免数百条各跑一个 Tween）。
@@ -530,6 +543,10 @@ func _make_dashed(from: Vector2, to: Vector2, host: Control = null) -> void:
 
 func _refresh() -> void:
 	var cur := _map.current()
+	# v0.150 镜头跟随：纯 2D 长卷下，把当前节点放到视口 38% 处；3D 回退不动镜头。
+	if _stage3d == null:
+		var cur_world_x: float = _place(_map.current_id).x / MAP_W * _world_w
+		_pan_camera_to(cur_world_x, 0.38)
 	# v0.142 T5：部分揭示的三态照明——前路两层 dim(半亮轮廓)。
 	# 2D 按钮交互态不变（dim 仍属 locked 不可点），只给 3D 实体传视觉态。
 	var dim_ids: Dictionary = {}
@@ -543,6 +560,9 @@ func _refresh() -> void:
 		btn.size = Vector2(60, 60)   # v0.148：2D 墨符号放大，便于辨认
 		btn.position = local - btn.size * 0.5
 		btn.icon_type = String(node.get("type", ""))
+		btn.color_key = MapGraph.color_key(String(node.get("type", "")))
+		btn.color_hex = MapGraph.palette_color(String(node.get("type", "")))
+		btn.is_boss = String(node.get("type", "")) in ["plague", "death", "famine", "war", "final_boss"]
 		btn.label_text = String(node.get("label", ""))
 		btn.tooltip_text = btn.label_text
 		if id == _map.current_id:
@@ -639,6 +659,15 @@ func _on_node(id: String) -> void:
 		return
 	_walk_to(id)
 
+## 镜头移动后，把所有节点按钮重新定位到「世界坐标 - 当前镜头」处（棋子行走时逐帧调用）。
+func _reposition_nodes_for_camera() -> void:
+	for nid in _node_buttons.keys():
+		var btn: NodeIconButton = _node_buttons[nid]
+		var local := _map_to_local(_place(nid))
+		btn.position = local - btn.size * 0.5
+	if _paper != null:
+		_paper.queue_redraw()
+
 ## 棋子从当前节点走到目标节点（纯 2D 位移 + 轻微抬升弹跳，无 3D）。
 ## 沿路径直线插值；到位后恢复呼吸、锚定位置，再回调 _enter_node 进入节点。
 func _walk_to(id: String) -> void:
@@ -652,42 +681,53 @@ func _walk_to(id: String) -> void:
 	# 锁定全部节点点击
 	for nid in _node_buttons.keys():
 		(_node_buttons[nid] as Button).disabled = true
-	var start := _piece.position
-	var target := _map_to_local(_place(id)) - Vector2(40, 60)
-	var dist := start.distance_to(target)
-	var dur := clampf(dist / 560.0, 0.30, 0.95)  # 走得快但看得见
+	var sx: float = _world_w / MAP_W
+	var sy: float = _map_area.size.y / MAP_H
+	# 起点/终点/控制点都用「世界坐标」（不减镜头），镜头在 tween 里独立插值。
+	var from_logic := _place(_map.current_id)
+	var to_logic := _place(id)
+	var from_world := Vector2(from_logic.x * sx, from_logic.y * sy)
+	var to_world := Vector2(to_logic.x * sx, to_logic.y * sy)
+	var ctrl_logic := MapArt.path_control(from_logic, to_logic)
+	var ctrl_world := Vector2(ctrl_logic.x * sx, ctrl_logic.y * sy)
+	var dist := from_world.distance_to(to_world)
+	var dur := clampf(dist / 560.0, 0.30, 0.95)
 	var arc := minf(18.0, dist * 0.06)
-	# v0.142 T2：棋子沿贝塞尔曲线走（贴合纸上的刻痕路径），而非直线穿过节点。
-	var from_local := _map_to_local(_place(_map.current_id))
-	var to_local := _map_to_local(_place(id))
-	var ctrl_map := MapArt.path_control(_place(_map.current_id), _place(id))
-	var ctrl_local := Vector2(ctrl_map.x / MAP_W * _map_area.size.x, ctrl_map.y / MAP_H * _map_area.size.y)
-	var start_anchor := start + Vector2(40, 60)
-	var target_anchor := target + Vector2(40, 60)
+	# 镜头起止：起点停在 38%，目标也平移到 38%（若目标已在屏内则不动）。
+	var cam_start: float = _cam_x
+	var target_cam: float = clampf(to_world.x - _map_area.size.x * 0.38,
+		0.0, maxf(0.0, _world_w - _map_area.size.x))
+	var is_2d: bool = (_stage3d == null)
 	# 3D 棋子起点/终点/控制点（沿 3D 纸面的同一条贝塞尔走）
 	var w_start: Vector3 = Vector3.ZERO
 	var w_end: Vector3 = Vector3.ZERO
 	var w_ctrl: Vector3 = Vector3.ZERO
-	if _stage3d != null:
-		w_start = _screen_to_map_world(start_anchor + Vector2(0, 62))
-		w_end = _screen_to_map_world(to_local + Vector2(0, 62))
-		w_ctrl = _screen_to_map_world(ctrl_local + Vector2(0, 62))
+	if not is_2d:
+		w_start = _screen_to_map_world(Vector2(from_world.x - cam_start + 40, from_world.y + 60 + 62))
+		w_end = _screen_to_map_world(Vector2(to_world.x - target_cam + 40, to_world.y + 60 + 62))
+		w_ctrl = _screen_to_map_world(Vector2(ctrl_world.x - (cam_start + target_cam) * 0.5 + 40, ctrl_world.y + 62))
 	var tw := create_tween()
 	tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	# 贝塞尔位移 + 抛物线抬升；2D 棋子照旧更新（兼容 test_walk 与纯 2D 回退）
+	# 世界贝塞尔位移（减当前镜头得到屏幕位置）+ 抛物线抬升；镜头与节点同步平移。
 	tw.tween_method(func(t: float):
-		var anchor := MapArt.bezier(start_anchor, ctrl_local, target_anchor, t)
-		var p := anchor - Vector2(40, 60)
-		p.y -= sin(t * PI) * arc
-		_piece.position = p
-		if _stage3d != null:
+		var anchor := MapArt.bezier(from_world, ctrl_world, to_world, t)
+		if is_2d:
+			_cam_x = lerpf(cam_start, target_cam, t)
+			var p := anchor - Vector2(_cam_x, 0.0) - Vector2(40, 60)
+			p.y -= sin(t * PI) * arc
+			_piece.position = p
+			_reposition_nodes_for_camera()
+		else:
 			var u := 1.0 - t
 			var w: Vector3 = u * u * w_start + 2.0 * u * t * w_ctrl + t * t * w_end
 			w.y = 0.02 + sin(t * PI) * arc * 0.012
 			_stage3d.call("move_pawn", w)
 	, 0.0, 1.0, dur)
 	tw.finished.connect(func():
-		_piece.position = target
+		if is_2d:
+			_cam_x = target_cam
+			_piece.position = to_world - Vector2(_cam_x, 0.0) - Vector2(40, 60)
+			_reposition_nodes_for_camera()
 		if _stage3d != null:
 			_stage3d.call("move_pawn", w_end)
 		if fx != null:
@@ -1145,8 +1185,11 @@ func _on_back() -> void:
 class NodeIconButton extends Button:
 	var icon_type: String = "event"
 	var label_text: String = ""
+	var color_key: String = "event"   # v0.150 六色语义键
+	var color_hex: Color = Color("bdc3c7")
+	var is_boss: bool = false
 	var state: String = "locked"   # current / reachable / visited / locked
-	var flat3d: bool = false       # v0.141：3D 实体模式下只画文字，不画 2D 圆片
+	var flat3d: bool = false
 	var _pulse: float = 0.0
 
 	func _ready() -> void:
@@ -1160,20 +1203,30 @@ class NodeIconButton extends Button:
 			queue_redraw()
 
 	func _draw() -> void:
-		var r := Rect2(Vector2.ZERO, size)
-		var c := r.get_center()
-		# v0.148 原作化：节点回到**画在纸上的 2D 墨色符号**（不再由 3D 立体模型代劳）。
-		# flat3d 保留字段仅为纯2D回退/测试兼容；默认地图 flat3d=false，走这里绘制墨符号。
+		var c := Rect2(Vector2.ZERO, size).get_center()
 		var radius := mini(size.x, size.y) * 0.46
-		# 状态靠墨色深浅 + 极淡脚影区分，不做发光/金框（原作无 UI 光效）。
-		# locked/visited 淡墨；reachable/current 浓墨；可达再给一圈极淡暖晕"能点这里"。
 		var dim := (state == "locked" or state == "visited")
+		# v0.150 原创六色：色底圆（木刻描边）+ 墨图标。一眼认色=认类型，认不出看右下对照表。
+		var dimmed := dim
+		var base: Color = color_hex if not dimmed else Color(color_hex.r, color_hex.g, color_hex.b, 0.34)
+		# 色底
+		draw_circle(c, radius, base)
+		# 木刻深描边（首领加粗一圈金环强调分量）
+		draw_arc(c, radius, 0.0, TAU, 24, Color("2b1d0e", 0.85 if not dimmed else 0.4), 2.0)
+		if color_key_is_boss():
+			draw_arc(c, radius + 3.0, 0.0, TAU, 24, Color("f1c40f", 0.9), 2.5)
+		# 可达脉冲光环（能点这里的引导）
 		if state == "reachable":
-			draw_arc(c, radius + 3.0, 0.0, TAU, 20, Color("8a5a20", 0.28 + sin(_pulse) * 0.10), 1.5)
-		MapArt.draw_node_icon(self, c, radius, _icon_key(icon_type), dim)
-		# 当前位置：脚下一点暖影（棋子本身已在此格，符号不抢戏）
+			draw_arc(c, radius + 5.0, 0.0, TAU, 24, Color("fff3c4", 0.35 + sin(_pulse) * 0.22), 2.5)
 		if state == "current":
-			draw_arc(c, radius + 2.0, 0.0, TAU, 20, Color("6b4520", 0.35), 2.0)
+			draw_arc(c, radius + 4.0, 0.0, TAU, 24, Color("6b4520", 0.55), 3.0)
+		# 图标：画在色底上，用纸色高对比墨稿
+		var ico_col := Color("241708", 0.9 if not dimmed else 0.45)
+		MapArt.draw_node_icon_tinted(self, c, radius * 0.72, _icon_key(icon_type), ico_col, Color("f4e7c4"))
+
+
+	func color_key_is_boss() -> bool:
+		return icon_type in ["plague", "death", "famine", "war", "final_boss", "boss"]
 
 	func _icon_key(t: String) -> String:
 		match t:

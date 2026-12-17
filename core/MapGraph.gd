@@ -32,6 +32,39 @@ static func hash01(n: float, s: float = 0.0) -> float:
 	var x: float = sin(n * 127.1 + s * 311.7) * 43758.5453
 	return x - floor(x)
 
+## v0.150 原创地图算法三件套：value noise → FBM(13层) → 域扭曲(domain warping)。
+## 目标（用户定稿）：高熵到"下一节点无法预测"，但同一 seed 完全可复现（配合防 SL 局种子）。
+## 全部用 hash01 作哈希源，无外部依赖，Web/headless 一致。
+
+## 1D value noise：格点哈希 + smoothstep 插值，连续平滑。
+static func value_noise(x: float, seed: int) -> float:
+	var i := floori(x)
+	var f := x - float(i)
+	var u := f * f * (3.0 - 2.0 * f)   # smoothstep
+	var a := hash01(float(i) + float(seed) * 0.017, float(seed) * 0.031)
+	var b := hash01(float(i + 1) + float(seed) * 0.017, float(seed) * 0.031)
+	return a + (b - a) * u
+
+## 分形布朗运动：13 个八度叠加，频率翻倍、振幅减半，归一化到 [0,1]。
+static func fbm(x: float, seed: int, octaves: int = 13) -> float:
+	var sum := 0.0
+	var amp := 0.5
+	var freq := 1.0
+	var norm := 0.0
+	for o in range(octaves):
+		sum += amp * value_noise(x * freq, seed + o * 1013)
+		norm += amp
+		amp *= 0.5
+		freq *= 2.0
+	return sum / maxf(norm, 0.0001)
+
+## 域扭曲：fbm(x + fbm(x + fbm(x))) —— 用噪声去扰动噪声的采样坐标，
+## 制造"比热带雨林还绕"的错落，而不是平滑可预测的正弦波纹。
+static func domain_warp(x: float, seed: int) -> float:
+	var q1: float = fbm(x, seed)
+	var q2: float = fbm(x + q1 * 4.0 + 1.7, seed + 31)
+	return fbm(x + q2 * 4.0 + 9.2, seed + 57)
+
 ## v0.142 T1 可读性编码：节点语义调色板（强色彩编码，治"尺寸颜色无区分"的病根）。
 ## 色相遵循卡牌桌游惯例且对色盲友好（避免纯红绿对撞，用金/蓝/紫分流）：
 ##   start 起点=暖白 / battle 战斗=钢青 / elite 精英=炽红 / campfire 休整=翠绿 /
@@ -79,6 +112,43 @@ static func node_scale(node_type: String) -> float:
 static func node_color(node_type: String) -> Color:
 	return NODE_PALETTE.get(node_type, Color("a97fd0"))
 
+## v0.150 原创地图六色语义（用户拍板）：红=战斗 蓝=商店 绿=休整 紫=精英 灰白=未知 金=首领。
+## 与旧 NODE_PALETTE 分离：旧盘给 3D 实体/旧测试，新盘给原创 2D 长卷的"色底+图标"。
+const PALETTE_2D := {
+	"battle":     Color("c0392b"),  # 红·战斗
+	"elite":      Color("8e44ad"),  # 紫·精英
+	"campfire":   Color("27ae60"),  # 绿·休整
+	"merchant":   Color("2980b9"),  # 蓝·商店
+	"event":      Color("bdc3c7"),  # 灰白·未知
+	"plague":     Color("d4ac0d"),  # 金·首领
+	"death":      Color("d4ac0d"),
+	"famine":     Color("d4ac0d"),
+	"war":        Color("d4ac0d"),
+	"final_boss": Color("f1c40f"),
+	"start":      Color("95a5a6"),
+}
+## 把具体节点类型归到六色语义键。
+static func color_key(node_type: String) -> String:
+	if PALETTE_2D.has(node_type):
+		return node_type
+	if node_type in ["steam_room", "lightning", "magic_circle", "graveyard", "packrat"]:
+		return "event"
+	return "event"
+
+static func palette_color(node_type: String) -> Color:
+	return PALETTE_2D.get(color_key(node_type), Color("bdc3c7"))
+
+## 原创长卷的六色图例数据（右下角说明卡用）。
+static func legend_2d() -> Array:
+	return [
+		{"key": "battle",   "color": PALETTE_2D["battle"],   "label": "战斗"},
+		{"key": "merchant", "color": PALETTE_2D["merchant"], "label": "商店"},
+		{"key": "campfire", "color": PALETTE_2D["campfire"], "label": "休整"},
+		{"key": "elite",    "color": PALETTE_2D["elite"],    "label": "精英"},
+		{"key": "event",    "color": PALETTE_2D["event"],    "label": "未知"},
+		{"key": "boss",     "color": PALETTE_2D["plague"],   "label": "首领"},
+	]
+
 ## 图例数据（给 MapScreen 画紧凑图例，治 StS"必须加图例"的 design smell——
 ## 这里不是被动补救，而是把颜色词汇做成桌面上的"牌局说明卡"）。
 static func legend() -> Array:
@@ -107,121 +177,148 @@ const NODE_TYPES: Array[String] = [
 ## 保留上层全部契约：id/type/x/y/next 五元组 + entry[5] token、boss 前休整、lock-key、确定性 seed。
 ## 节点总数从 33 降到 ~12（一页装得下）；测试断言随之更新。
 static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes: int = 0) -> Array:
-	# 一页沙盘的手工骨架：每项是 [type, x%, y%, nextId后缀数组, token, scalePreset]
-	# x 集中在 30~70 窄带（留出两侧树墙），y 底(88)→顶(12)。菱形岔：c2 分左右，c9 汇合。
-	# 物件角色由 seed 决定性分配，让两章的"这页摆什么"不同，但拓扑恒定（原作手工单元+程序连接）。
-	var skel: Array = []
-	var mirror := hash01(float(seed) * 0.37, 7.1) > 0.5
-	var fork_y := 54.0 + hash01(float(seed), 3.3) * 4.0   # 岔口高度微扰
-	# v0.148：用户反馈"节点太少 + 路间隔太长"——一页从 10 节点扩到 16 节点，
-	# 把主路和两条岔支都拉长、间距压短，节点连成一条清晰可见的路（不是稀疏孤岛）。
-	# 0起点 1路面 2岔口(骷髅) 3-6左支 7-10右支 11汇合 12-14主路 15boss(远端图腾)
-	skel.append(["start",     50, 90, [1], "", 0.95])
-	skel.append(["event",     50, 81, [2], "", 0.92])          # 路面小物：石堆/麻袋
-	skel.append(["event",     50, 70, [3, 7], "", 1.05])       # 菱形岔起点：骷髅 → 左a3/右a7
-	# 左支（x≈34）：面具伏击 → 篝火 → 石堆 → 面具 → 汇合a11
-	skel.append(["battle",    36, 61, [4], "", 1.0])
-	skel.append(["campfire",  30, 52, [5], "", 0.9])
-	skel.append(["event",     36, 43, [6], "", 0.92])
-	skel.append(["battle",    43, 34, [11], "", 1.0])
-	# 右支（x≈66）：麻袋商人 → 捕兽夹 → 图腾石 → 墓碑 → 汇合a11
-	skel.append(["merchant",  64, 61, [8], "", 1.0])
-	skel.append(["elite",     70, 52, [9], "", 1.1])
-	skel.append(["magic_circle", 64, 43, [10], "", 0.95])
-	skel.append(["graveyard", 57, 34, [11], "", 0.92])
-	# 汇合后主路加密：汇合 → 水房 → 篝火(boss前) → 路面 → boss
-	# v0.148 修正叠罗汉：y 只差 4~5 时若全挤在 x=50 一列，3D 物件投影会重叠；
-	# 改左右微蛇形（x 在 44~56 交替），即使纵向近也不叠，路还更有蜿蜒感。
-	skel.append(["event",     50, 30, [12], "", 0.95])         # 汇合点
-	skel.append(["campfire",  43, 25, [13], "", 0.9])
-	skel.append(["steam_room",57, 20, [14], "", 0.92])
-	skel.append(["campfire",  43, 15, [15], "", 0.9])          # boss 直接前驱=休整（原作 boss 前扎营）
-	skel.append([boss_type,   50, 10, [], "", 1.5])            # 远端：图腾 boss
-	# 镜像：seed 决定左右支对调（物件位置换边），拓扑不变，制造"两页摆设不同"。
-	if mirror:
-		var swap_pairs := [[3, 7], [4, 8], [5, 9], [6, 10]]
-		for p in swap_pairs:
-			var a: int = p[0]
-			var b: int = p[1]
-			var ax: float = float(skel[a][1])
-			skel[a][1] = skel[b][1]
-			skel[b][1] = ax
-	# 类型微调：普通 node 按 seed 在 event/battle 间轮换（保持 event>=1、boss 唯一）。
-	var roll_types := ["steam_room", "lightning", "magic_circle", "graveyard", "packrat"]
-	var layout: Array = []
-	for i in range(skel.size()):
-		var s: Array = skel[i]
-		var t := String(s[0])
-		# 中间路面小物(索引1)按 seed 变成一种设施，给"这页是什么"增加差异
-		if i == 1:
-			t = String(roll_types[seed % roll_types.size()])
-		var id := "%s%d" % [prefix, i]
-		var nxt: Array = []
-		for j in s[3]:
-			nxt.append("%s%d" % [prefix, int(j)])
-		layout.append([id, t, float(s[1]), float(s[2]), nxt])
-	# lock-key：本页最早的篝火给毛皮、最靠前的商人认毛皮（y 大=近端最早）。
-	var grant_id := ""
-	var grant_y := -1.0
-	var shop_id := ""
-	var shop_y := 1e9
-	for e in layout:
-		if String(e[1]) == "campfire" and float(e[3]) > grant_y:
-			grant_y = float(e[3]); grant_id = String(e[0])
-		if String(e[1]) in ["merchant", "packrat"] and float(e[3]) < shop_y:
-			shop_y = float(e[3]); shop_id = String(e[0])
-	var has_both := false
-	for e in layout:
-		if String(e[0]) == grant_id or String(e[0]) == shop_id:
-			has_both = true
-	if has_both and grant_id != shop_id:
-		for e in layout:
-			if String(e[0]) == grant_id:
-				e.append("grant_fur")
-			elif String(e[0]) == shop_id:
-				e.append("shop_fur")
-	# 若种子导致某章缺商人（镜像不会缺，这里兜底）：把路牌节点[1]改商人并给 shop。
-	var shop_n := 0
-	var grant_n := 0
-	for e in layout:
-		if e.size() > 5 and String(e[5]) == "shop_fur": shop_n += 1
-		if e.size() > 5 and String(e[5]) == "grant_fur": grant_n += 1
-	if shop_n == 0 or grant_n == 0:
-		for e in layout:
-			if e.size() > 5:
-				e.remove_at(5)
-		# 强制索引 4(左支篝火) 给毛皮、索引 7(右支商人) 认毛皮，补 token
-		layout[4][1] = "campfire"
-		layout[7][1] = "merchant"
-		layout[4].append("grant_fur")
-		layout[7].append("shop_fur")
-	# ---- 长夜加注（难度模式）：extra_nodes 个额外物件串成一条小支线，插在右支尾(a10)→汇合(a11)之间 ----
-	# 保持"一页看完"的紧凑沙盘，只是这条支线更长、物件更多（对应长夜"路更长更险"）。
-	# 拓扑：a10 → [n16 → n17 → ...] → a11（原来是 a10→a11）。总节点 = 16 + extra_nodes。
+	# v0.150 原创地图：左到右「漏斗 DAG」——起点1 → K层分叉(每层2~3) → 汇合唯一 boss。
+	# 完全程序化，高熵来自三层：①层数/每层节点数 ②domain_warp 纵向错落 ③seed 加权类型与连线。
+	# 铁律：每个节点都有出边、下一层每个节点都有入边 → 全图连通、任一路径终达 boss。
+	# 串联成一条从左到右的长卷；同 seed 完全可复现（配合 v0.150 防 SL 局种子）。
+	var K: int = 4 + int(hash01(float(seed) * 1.3, 11.0) * 2.0)   # 4 或 5 层分叉（用户最多4~5次）
+	var widths: Array = []                                        # 每层节点数 2 或 3
+	for li in range(K):
+		var w: int = 2 + int(hash01(float(seed) * 2.7, float(li) + 3.0) * 2.0)
+		widths.append(w)
+	# 长夜加注：把 extra_nodes 摊到中间层（长夜放宽每层到 4，仍逐层漏斗收口）
 	if extra_nodes > 0:
-		var tail_id := "%s%d" % [prefix, 10]    # 右支尾：墓碑
-		var merge_id := "%s%d" % [prefix, 11]   # 汇合点
-		var chain_ids: Array = []
-		var types_pool := ["event", "battle", "campfire", "magic_circle", "graveyard", "lightning"]
-		for k in range(extra_nodes):
-			var nid := "%s%d" % [prefix, 16 + k]
-			chain_ids.append(nid)
-			var nt := String(types_pool[(k + seed) % types_pool.size()])
-			# 沿右支 x≈57 向中心收、y 在 a10(34) 与 a11(28) 之间细分，避免与既有节点重叠
-			var ny := 33.0 - float(k) * 0.6
-			var nx := 55.0 - float(k % 3) * 3.0
-			layout.append([nid, nt, nx, ny, []])
-		# 接线：tail(10) → chain[0] → ... → chain[last] → merge(11)
-		for e in layout:
-			if String(e[0]) == tail_id:
-				var nx0: Array = e[4]
-				nx0.clear()
-				nx0.append(chain_ids[0])
-		for k in range(chain_ids.size()):
-			for e in layout:
-				if String(e[0]) == String(chain_ids[k]):
-					e[4] = [chain_ids[k + 1]] if k + 1 < chain_ids.size() else [merge_id]
+		var left: int = extra_nodes
+		var li: int = 1
+		while left > 0 and li < K:
+			var add: int = mini(2, left)
+			widths[li] = int(widths[li]) + add
+			left -= add
+			li += 2
+
+	# ---- 坐标：x 由层号推进(左→右)，y 用域扭曲错落(纵向绕) ----
+	var x_start: float = 7.0
+	var x_end: float = 93.0
+	var x_step: float = (x_end - x_start - 8.0) / float(K + 1)
+	var layers: Array = []    # layers[li] = [ [type,x,y,token], ... ]
+	var type_pool: Array = ["battle", "battle", "battle", "event", "campfire",
+		"merchant", "elite", "battle", "event", "steam_room", "magic_circle",
+		"lightning", "graveyard", "packrat", "battle", "event"]
+	for li in range(K):
+		var w: int = int(widths[li])
+		var band: Array = []
+		for j in range(w):
+			var wx: float = domain_warp(float(li) * 7.0 + float(j) * 2.3, seed)
+			var x: float = x_start + float(li + 1) * x_step + (wx - 0.5) * 4.0
+			var y: float = 14.0 + domain_warp(float(li) * 3.1 + float(j) * 5.7 + 0.5, seed + 401) * 72.0
+			var r: float = hash01(float(seed) * 0.7 + float(li) * 13.0 + float(j) * 29.0, 5.0)
+			var t: String = String(type_pool[int(r * float(type_pool.size())) % type_pool.size()])
+			band.append([t, x, y, ""])
+		layers.append(band)
+
+	# ---- boss 前一层强制 campfire；全局保底至少 1 battle + 1 merchant ----
+	var last: Array = layers[K - 1]
+	last[0][0] = "campfire"
+	var has_battle := false
+	var has_merchant := false
+	for band in layers:
+		for nd in band:
+			if String(nd[0]) == "battle": has_battle = true
+			if String(nd[0]) == "merchant": has_merchant = true
+	if not has_merchant:
+		layers[0][int(layers[0].size()) - 1][0] = "merchant"
+	if not has_battle:
+		layers[maxi(0, K - 2)][0][0] = "battle"
+
+	# ---- lock-key：最左 campfire 给毛皮、最左 merchant 认毛皮 ----
+	var grant_band: int = -1; var grant_idx: int = -1
+	var shop_band: int = -1; var shop_idx: int = -1
+	for li in range(K):
+		for j in range(int(layers[li].size())):
+			var t: String = String(layers[li][j][0])
+			if t == "campfire" and grant_band < 0:
+				grant_band = li; grant_idx = j
+			if t == "merchant" and shop_band < 0:
+				shop_band = li; shop_idx = j
+	if grant_band >= 0:
+		layers[grant_band][grant_idx][3] = "grant_fur"
+	if shop_band >= 0 and not (shop_band == grant_band and shop_idx == grant_idx):
+		layers[shop_band][shop_idx][3] = "shop_fur"
+
+	# ---- 铺平成 layout：起点必须在 layout[0]（_reset_to_chapter 取首项为起点），boss 在末项 ----
+	var layout: Array = []
+	var start_gid: int = 0
+	layout.append(["%s%d" % [prefix, start_gid], "start", x_start - 3.0, 50.0, [], ""])
+	var id_of: Array = []     # id_of[li][j] = 全局序号
+	for li in range(K):
+		var row: Array = []
+		for j in range(int(layers[li].size())):
+			var nd: Array = layers[li][j]
+			var gid: int = layout.size()
+			layout.append(["%s%d" % [prefix, gid], String(nd[0]), float(nd[1]), float(nd[2]), [], String(nd[3])])
+			row.append(gid)
+		id_of.append(row)
+	var boss_gid: int = layout.size()
+	layout.append(["%s%d" % [prefix, boss_gid], boss_type, x_end, 50.0, [], ""])
+
+	# ---- 连线：起点→首层全开；层间比例映射保覆盖 + 每节点保底出边 + seed 额外分叉；末层→boss 汇合 ----
+	for g in id_of[0]:
+		(layout[start_gid][4] as Array).append("%s%d" % [prefix, g])
+	for li in range(K - 1):
+		var cur: Array = id_of[li]
+		var nxt: Array = id_of[li + 1]
+		var n: int = cur.size()
+		var m: int = nxt.size()
+		# 下一层每个节点都有入边
+		for k in range(m):
+			var j: int = 0 if m == 1 else int(round(float(k) * float(n - 1) / float(m - 1)))
+			_add_next(layout, prefix, cur[j], nxt[k])
+		# 当前层每个节点都有出边
+		for j in range(n):
+			if (layout[cur[j]][4] as Array).is_empty():
+				var k: int = 0 if n == 1 else int(round(float(j) * float(m - 1) / float(n - 1)))
+				_add_next(layout, prefix, cur[j], nxt[k])
+		# seed 驱动的额外分叉（制造 2~3 路岔，避免全连接）
+		for j in range(n):
+			var h: float = hash01(float(seed) * 3.3 + float(li) * 7.0 + float(j) * 17.0, 9.0)
+			if h > 0.52:
+				var base: int = 0 if n == 1 else int(round(float(j) * float(m - 1) / float(n - 1)))
+				var dir: int = 1 if hash01(float(seed) + float(j), 2.0) > 0.5 else -1
+				var k: int = clampi(base + dir, 0, m - 1)
+				_add_next(layout, prefix, cur[j], nxt[k])
+	for g in id_of[K - 1]:
+		(layout[g][4] as Array).append("%s%d" % [prefix, boss_gid])
+
+	# ---- 7. 间距松弛：域扭曲可能把节点挤到一起（叠罗汉），做确定性排斥迭代推开 ----
+	# 用屏幕像素距离判断（x%→约 11px/百分点，y%→约 6px/百分点），保证同层/跨层都不贴脸。
+	var min_px: float = 66.0
+	for _iter in range(6):
+		for a in range(layout.size()):
+			for b in range(a + 1, layout.size()):
+				var ax: float = float(layout[a][2]) * 11.0
+				var ay: float = float(layout[a][3]) * 6.2
+				var bx: float = float(layout[b][2]) * 11.0
+				var by: float = float(layout[b][3]) * 6.2
+				var dx: float = bx - ax
+				var dy: float = by - ay
+				var d: float = sqrt(dx * dx + dy * dy)
+				if d >= min_px or d < 0.001:
+					continue
+				var push: float = (min_px - d) * 0.5 / d
+				var ox: float = clampf(dx * push / 11.0, -3.0, 3.0)
+				var oy: float = clampf(dy * push / 6.2, -5.0, 5.0)
+				layout[a][2] = clampf(float(layout[a][2]) - ox, 5.0, 95.0)
+				layout[a][3] = clampf(float(layout[a][3]) - oy, 10.0, 90.0)
+				layout[b][2] = clampf(float(layout[b][2]) + ox, 5.0, 95.0)
+				layout[b][3] = clampf(float(layout[b][3]) + oy, 10.0, 90.0)
 	return layout
+
+## 给全局序号 from 的节点追加指向 to 的出边（存字符串 id，与既有 _node/reachable 契约一致）。
+static func _add_next(layout: Array, prefix: String, from: int, to: int) -> void:
+	var tid: String = "%s%d" % [prefix, to]
+	var arr: Array = layout[from][4]
+	if not arr.has(tid):
+		arr.append(tid)
 
 ## v0.150 防 SL 刷图：每张地图的 seed 由「局种子 run_seed + 章号」确定性派生。
 ## 局种子在开局摇一次并写进存档，之后读档/重进都用同一个 → 布局可复现、SL 刷不出新图。

@@ -95,15 +95,16 @@ static func draw_dashed_curve(cv: CanvasItem, a: Vector2, ctrl: Vector2, b: Vect
 
 ## 节点类型 → 木刻图标样式（对应 JS _nodeIconSVG）
 static func draw_node_icon(cv: CanvasItem, center: Vector2, radius: float, ntype: String, dim: bool = false) -> void:
-	# v0.148 真·原作化：节点是**直接画在羊皮纸上的墨色剪影符号**，没有圆牌底、没有描边圆环。
-	# 原作 t4974s：骷髅/篝火/麻袋就是墨线画在纸上，靠"这符号像什么"辨认。圆牌底是 StS 病根。
+	# v0.149 兼容入口：纸上墨色剪影（无底色）。
 	var ink := Color(ICO_INK, 0.42 if dim else 0.94)
-	# 图标按卡面 1000×620 中 r=30 设计，缩放到实际 radius
+	draw_node_icon_tinted(cv, center, radius, ntype, ink, PAPER)
+
+## v0.150 原创六色：可指定墨色 + 镂空纸色的图标绘制，供色底节点调用。
+static func draw_node_icon_tinted(cv: CanvasItem, center: Vector2, radius: float, ntype: String, ink: Color, paper: Color) -> void:
 	var k := radius / 30.0
 	var c := center
 	match ntype:
 		"campfire":
-			# 交叉柴火 + 火焰
 			cv.draw_line(c + Vector2(-12, 14) * k, c + Vector2(12, -2) * k, ink, 4.0 * k)
 			cv.draw_line(c + Vector2(12, 14) * k, c + Vector2(-12, -2) * k, ink, 4.0 * k)
 			var flame := PackedVector2Array([
@@ -111,26 +112,23 @@ static func draw_node_icon(cv: CanvasItem, center: Vector2, radius: float, ntype
 				c + Vector2(0, 10) * k, c + Vector2(-10, 2) * k, c + Vector2(-10, -10) * k])
 			cv.draw_colored_polygon(flame, ink)
 		"battle", "elite":
-			# 木雕面具伏击点（原作：一张苍白的脸 + 两个黑洞眼 + 缝合嘴）
 			var face := PackedVector2Array([
 				c + Vector2(-13, -12) * k, c + Vector2(0, -19) * k, c + Vector2(13, -12) * k,
 				c + Vector2(12, 8) * k, c + Vector2(0, 18) * k, c + Vector2(-12, 8) * k])
 			cv.draw_colored_polygon(face, ink)
-			cv.draw_circle(c + Vector2(-6, -4) * k, 3.0 * k, PAPER)
-			cv.draw_circle(c + Vector2(6, -4) * k, 3.0 * k, PAPER)
-			cv.draw_line(c + Vector2(-6, 8) * k, c + Vector2(6, 8) * k, PAPER, 2.0 * k)
-		"boss", "plague", "death", "famine", "war", "final_boss":
-			# 首领：骷髅面具剪影（ wider jaw + 两只镂空眼窝 + 尖角），比战斗符号更"重"
+			cv.draw_circle(c + Vector2(-6, -4) * k, 3.0 * k, paper)
+			cv.draw_circle(c + Vector2(6, -4) * k, 3.0 * k, paper)
+			cv.draw_line(c + Vector2(-6, 8) * k, c + Vector2(6, 8) * k, paper, 2.0 * k)
+		"boss":
 			var skull := PackedVector2Array([
 				c + Vector2(-15, -6) * k, c + Vector2(-12, -17) * k, c + Vector2(-5, -20) * k,
 				c + Vector2(5, -20) * k, c + Vector2(12, -17) * k, c + Vector2(15, -6) * k,
 				c + Vector2(11, 8) * k, c + Vector2(6, 18) * k, c + Vector2(-6, 18) * k, c + Vector2(-11, 8) * k])
 			cv.draw_colored_polygon(skull, ink)
-			cv.draw_circle(c + Vector2(-6, -3) * k, 3.6 * k, PAPER)
-			cv.draw_circle(c + Vector2(6, -3) * k, 3.6 * k, PAPER)
-			cv.draw_rect(Rect2(c.x - 5 * k, c.y + 8 * k, 10 * k, 2.0 * k), PAPER, true)
+			cv.draw_circle(c + Vector2(-6, -3) * k, 3.6 * k, paper)
+			cv.draw_circle(c + Vector2(6, -3) * k, 3.6 * k, paper)
+			cv.draw_rect(Rect2(c.x - 5 * k, c.y + 8 * k, 10 * k, 2.0 * k), paper, true)
 		"merchant":
-			# 麻袋钱袋（原作商人是鼓鼓的钱袋，不是店铺房子）
 			var sack := PackedVector2Array([
 				c + Vector2(-7, -16) * k, c + Vector2(7, -16) * k, c + Vector2(13, -4) * k,
 				c + Vector2(15, 12) * k, c + Vector2(8, 18) * k, c + Vector2(-8, 18) * k,
@@ -138,7 +136,7 @@ static func draw_node_icon(cv: CanvasItem, center: Vector2, radius: float, ntype
 			cv.draw_colored_polygon(sack, ink)
 			cv.draw_line(c + Vector2(-7, -16) * k, c + Vector2(-4, -22) * k, ink, 2.5 * k)
 			cv.draw_line(c + Vector2(7, -16) * k, c + Vector2(4, -22) * k, ink, 2.5 * k)
-			cv.draw_circle(c + Vector2(0, 4) * k, 3.2 * k, PAPER)
+			cv.draw_circle(c + Vector2(0, 4) * k, 3.2 * k, paper)
 		"lightning":
 			var bolt := PackedVector2Array([
 				c + Vector2(4, -22) * k, c + Vector2(-10, 2) * k, c + Vector2(0, 2) * k,
