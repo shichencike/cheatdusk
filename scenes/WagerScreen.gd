@@ -257,6 +257,7 @@ func _apply_and_go() -> void:
 	var state := {
 		"run_mode": "new", "player_name": p_name, "difficulty": p_diff,
 		"side_deck": p_side, "chapter_index": 0, "node_id": "",
+		"run_seed": GameState.run_seed,  # v0.150 开局固化局种子，之后全程不再摇
 		"deck": loadout.get("deck", []), "collection": loadout.get("collection", []),
 		"wager_level": _wager.level, "wager_selected": _wager.selected.duplicate(),
 		"wager_cost": _wager.total_cost(), "wager_target": _wager.target(),
@@ -267,7 +268,7 @@ func _apply_and_go() -> void:
 	}
 	var save := get_node_or_null("/root/SaveStore")
 	if save != null:
-		save.call("write", "auto", state, summary)
+		save.call("seal_new_map", state, summary)  # v0.150 开局即封存，备份不留旧图
 	EventBus.game_started.emit(p_name, p_diff)
 	SceneRouter.replace("map")
 

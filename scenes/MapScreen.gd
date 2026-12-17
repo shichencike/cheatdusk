@@ -34,9 +34,14 @@ var _use_3d_map: bool = true         # 一键回退：false 走纯 2D 地图
 const Stage3DUtil := preload("res://core/Stage3DUtil.gd")
 
 func _ready() -> void:
+	# v0.150 防 SL：进入地图场景的第一件事——从存档取回局种子。
+	# 无论从 StartScreen「继续」进入，还是测试直接实例化，布局都只认存档 seed，绝不重摇。
+	_restore_run_seed_from_save()
 	# v0.129 黄昏赌局「长夜」：加注额外节点摊进章节地图；默认 0 保持原 33 节点。
 	var extra_nodes := maxi(0, int(GameState.effect("map_extra_nodes", 0)))
-	_chapters = MapGraph.unlocked_chapters(extra_nodes)
+	# v0.150 防 SL：布局必须由「存档里的局种子」派生，绝不每次进场景重摇。
+	# run_seed=0（教学战/无种子旧档）时 unlocked_chapters 回落到历史常量 3/7。
+	_chapters = MapGraph.unlocked_chapters(extra_nodes, GameState.run_seed)
 	var ci := clampi(GameState.chapter_index, 0, maxi(0, _chapters.size() - 1))
 	_chapter = _chapters[ci]
 	# 权威尺寸取 viewport（Web 下 canvas_items/expand 固定 1280×720，多端一致）
@@ -990,7 +995,7 @@ func _flip_to_next_chapter(next_ci: int) -> void:
 	var logger := get_node_or_null("/root/Logger")
 	var fresh := MapGraph.new(_chapters, logger)
 	if fresh.advance_chapter() and fresh.chapter_index == next_ci:
-		_save_progress(String(fresh.current_id), fresh)
+		_save_progress(String(fresh.current_id), fresh, true)  # v0.150 翻章封存新图
 	SceneRouter.replace("map")
 
 func _show_clear(wager_level_up: bool = false) -> void:
@@ -1045,7 +1050,18 @@ func _grant_fur_reward() -> void:
 	GameState.deck_editor.collection.add(card)
 
 # ---------- 存档 ----------
-func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
+## v0.150 防 SL：布局生成前先取回存档里的局种子，杜绝「退出重进/杀进程重开」重摇地图。
+## 只认 auto 档；new 档开局时 WagerScreen 已写好 seed，legacy 档无此字段则保持 0（回落历史布局）。
+func _restore_run_seed_from_save() -> void:
+	var save := get_node_or_null("/root/SaveStore")
+	if save == null or not bool(save.call("has", "auto")):
+		return
+	var data: Dictionary = save.call("read", "auto")
+	var st: Dictionary = data.get("state", {})
+	if st.has("run_seed"):
+		GameState.run_seed = maxi(0, int(st.get("run_seed", 0)))
+
+func _save_progress(node_id: String, map_ref: MapGraph = null, seal: bool = false) -> void:
 	# v0.137：翻页时用新建的下一章 MapGraph 写档（默认当前 _map）。
 	var map_to_save: MapGraph = map_ref if map_ref != null else _map
 	var save := get_node_or_null("/root/SaveStore")
@@ -1059,6 +1075,7 @@ func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
 		"side_deck": GameState.side_deck,
 		"chapter_index": map_to_save.chapter_index,
 		"node_id": node_id,
+		"run_seed": GameState.run_seed,  # v0.150 防 SL：局种子随档往返，布局按此复现
 		"map": map_to_save.serialize(),
 		"run_candles": GameState.current_candles(),  # v0.109 本局剩余蜡烛随档往返
 		"illusion_candles": GameState.illusion_candles,  # v0.129 虚妄蜡烛耐久随档往返
@@ -1074,7 +1091,11 @@ func _save_progress(node_id: String, map_ref: MapGraph = null) -> void:
 		"chapter_index": map_to_save.chapter_index, "node_id": node_id,
 		"card_count": GameState.card_count(),
 	}
-	save.call("write", "auto", state, summary)
+	# v0.150：翻章=新地图诞生，用 seal_new_map 连带刷新备份，旧图档不残留。
+	if seal:
+		save.call("seal_new_map", state, summary)
+	else:
+		save.call("write", "auto", state, summary)
 
 func _restore_progress() -> void:
 	var save := get_node_or_null("/root/SaveStore")

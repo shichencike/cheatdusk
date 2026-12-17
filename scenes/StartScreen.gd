@@ -297,6 +297,9 @@ func _do_continue() -> void:
 		if map_data.has("chapter_index"):
 			saved_ci = int(map_data.get("chapter_index", saved_ci))
 		GameState.enter_chapter(clampi(saved_ci, 0, GameState.UNLOCKED_CHAPTERS - 1))
+		# v0.150 防 SL：读档恢复局种子，覆盖 begin_run 刚摇出的临时种子——布局只认存档值。
+		if st.has("run_seed"):
+			GameState.run_seed = maxi(0, int(st.get("run_seed", 0)))
 		# 用存档里的实际牌组/背包覆盖 begin_run 生成的起手牌组（保留中途增删）
 		if st.has("deck") or st.has("collection"):
 			GameState.deck_editor = DeckEditor.from_save({
@@ -321,7 +324,7 @@ func _do_continue() -> void:
 		var state := {
 			"run_mode": "legacy", "player_name": "无名氏",
 			"difficulty": "normal", "side_deck": "fuel",
-			"chapter_index": 0, "node_id": "",
+			"chapter_index": 0, "node_id": "", "run_seed": GameState.run_seed,
 			"deck": loadout.get("deck", []),
 			"collection": loadout.get("collection", []),
 		}

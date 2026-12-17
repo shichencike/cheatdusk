@@ -223,30 +223,42 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 					e[4] = [chain_ids[k + 1]] if k + 1 < chain_ids.size() else [merge_id]
 	return layout
 
-## 第一章（瘟疫骑士·雾沼）章节数据。
-static func chapter_one(extra_nodes: int = 0) -> Dictionary:
+## v0.150 防 SL 刷图：每张地图的 seed 由「局种子 run_seed + 章号」确定性派生。
+## 局种子在开局摇一次并写进存档，之后读档/重进都用同一个 → 布局可复现、SL 刷不出新图。
+## run_seed<=0（旧档/无种子）时回落到历史常量 3/7，保证老存档与既有测试不变。
+static func chapter_seed(run_seed: int, chapter_index: int) -> int:
+	if run_seed <= 0:
+		if chapter_index == 0: return 3
+		if chapter_index == 1: return 7
+		return 3 + chapter_index * 7
+	return absi(run_seed + chapter_index * 104729 + 7919) % 2147483647
+
+## 第一章（瘟疫骑士·雾沼）章节数据。seed<0 时回落历史默认 3（兼容既有调用）。
+static func chapter_one(extra_nodes: int = 0, seed: int = -1) -> Dictionary:
+	var s := 3 if seed < 0 else seed
 	return {
 		"id": "ch_plague", "name": "第一章 · 雾沼",
 		"subtitle": "瘟疫骑士在腐水里游荡", "boss": "plague", "theme": "plague",
-		"layout": gen_layout("a", "plague", 3, extra_nodes),
+		"layout": gen_layout("a", "plague", s, extra_nodes),
 	}
 
-## v0.137 第二章（死亡骑士·密林）：独立前缀 b + seed 7 → 与第一章不同的 33 节点图。
-## 主题 death；章末 boss=death（死亡连锁），打完因 UNLOCKED_CHAPTERS=2 走通关结算。
-static func chapter_two(extra_nodes: int = 0) -> Dictionary:
+## v0.137 第二章（死亡骑士·密林）：独立前缀 b → 与第一章不同的节点图。seed<0 回落 7。
+static func chapter_two(extra_nodes: int = 0, seed: int = -1) -> Dictionary:
+	var s := 7 if seed < 0 else seed
 	return {
 		"id": "ch_death", "name": "第二章 · 密林",
 		"subtitle": "死亡骑士在枯枝间低语", "boss": "death", "theme": "death",
-		"layout": gen_layout("b", "death", 7, extra_nodes),
+		"layout": gen_layout("b", "death", s, extra_nodes),
 	}
 
 ## 已接线章节数据（按顺序），供 MapScreen/存档统一注入。
-static func unlocked_chapters(extra_nodes: int = 0) -> Array:
+## run_seed=0 时逐章回落到历史常量（3/7），与改动前行为一致。
+static func unlocked_chapters(extra_nodes: int = 0, run_seed: int = 0) -> Array:
 	var out: Array = []
 	if UNLOCKED_CHAPTERS >= 1:
-		out.append(chapter_one(extra_nodes))
+		out.append(chapter_one(extra_nodes, chapter_seed(run_seed, 0)))
 	if UNLOCKED_CHAPTERS >= 2:
-		out.append(chapter_two(extra_nodes))
+		out.append(chapter_two(extra_nodes, chapter_seed(run_seed, 1)))
 	return out
 
 var chapters: Array = []          # 章节数据，由内容阶段注入（每章含 id/layout/boss）

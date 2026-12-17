@@ -120,7 +120,7 @@ func _grant_death_card(forged_card: CardInstance = null) -> void:
 		var state := {
 			"run_mode": "legacy", "player_name": _director.death_card_name,
 			"difficulty": "normal", "side_deck": "fuel",
-			"chapter_index": 0, "node_id": "",
+			"chapter_index": 0, "node_id": "", "run_seed": GameState.run_seed,
 			"deck": loadout.get("deck", []), "collection": loadout.get("collection", []),
 		}
 		var summary := {

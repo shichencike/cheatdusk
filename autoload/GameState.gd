@@ -9,6 +9,11 @@ var difficulty: String = ""
 var side_deck: String = ""         # 开局流派（fuel/skeleton/bee），决定起手发卡，非战斗副牌堆
 var run_mode: String = ""          # "new" / "legacy"
 var chapter_index: int = 0
+## v0.150 防 SL：本局种子。开局摇一次即固化进存档，全程不再摇；
+## 每张图的布局 seed 由「本种子 + 章节号」确定性派生（见 MapGraph.derived_chapter_seed）。
+## 读档恢复本种子 → 任何时刻重进/翻章都算出同一张图，堵死 SL 刷地图。
+## 0 = 尚未播种（旧档/教学战直接进图时按历史固定布局回退）。
+var run_seed: int = 0
 ## v0.109 本局剩余蜡烛（跨战斗持久）：每场战败熄一烛，全熄＝本局 game over（触发死亡铭刻）。
 ## 由 begin_run 按难度/加注初始化，随存档往返；-1 表示尚未初始化（读旧档时按默认补）。
 var run_candles: int = -1
@@ -82,6 +87,7 @@ func reset_run() -> void:
 	side_deck = ""
 	run_mode = ""
 	chapter_index = 0
+	run_seed = 0
 	map_weather = {}
 	run_items = []
 	run_chips = 0
@@ -91,6 +97,16 @@ func reset_run() -> void:
 	illusion_candles = 0
 	wager = WagerRun.new()
 
+## v0.150 摇一局种子：时间戳微秒 + 随机数混合，保证每局不同且非零。
+## 只在 begin_run 播种；读档时 StartScreen/MapScreen 会用存档里的 seed 覆盖。
+func new_run_seed() -> int:
+	var t := Time.get_unix_time_from_system()
+	var s: int = int(t * 1000003.0) ^ int(randi()) ^ int(Time.get_ticks_usec())
+	s = absi(s) % 2147483647  # 收进正 int 区间，避开溢出
+	if s <= 0:
+		s = 1
+	return s
+
 ## 开始一局（新游戏/教学战共用）。记录玩家选择并按流派生成起手牌组。
 ## side: 开局流派；它决定发什么卡，不再是战斗里抽牌的副牌堆。
 func begin_run(mode: String, name: String, diff: String, side: String) -> void:
@@ -99,6 +115,7 @@ func begin_run(mode: String, name: String, diff: String, side: String) -> void:
 	difficulty = diff
 	side_deck = side
 	chapter_index = 0
+	run_seed = new_run_seed()
 	run_items = []   # v0.124 每局消耗品背包从空开始，靠背包客节点获取
 	run_chips = 0    # v0.127 每局筹码从 0 开始，靠战斗溢出伤害结晶
 	run_fur_tokens = 0  # v0.142 lock-key 支线：毛皮凭证从 0 开始

@@ -99,6 +99,18 @@ func write(slot: String, state: Dictionary, summary: Dictionary) -> bool:
 	save_written.emit(slot, path)
 	return true
 
+## v0.150 防 SL：新地图诞生（开局/翻章）时封存——写 auto 后把 backup 也刷成同一份新档，
+## 抹掉可能残留的上一张图。这样玩家读 backup 也回不到旧图，只能拿到当前这张。
+## 普通节点推进仍走 write("auto")，保留「上一份 main」的兜底语义不变。
+func seal_new_map(state: Dictionary, summary: Dictionary) -> bool:
+	if not write("auto", state, summary):
+		return false
+	var body_text := JSON.stringify(_build_body(state, summary), "\t")
+	var text := _frame(body_text)
+	if not _atomic_write(BACKUP_FILE, text):
+		_log("warn", "新图封存时备份刷新失败，但主存档已写入")
+	return true
+
 func read(slot: String) -> Dictionary:
 	var path := _slot_path(slot)
 	if not FileAccess.file_exists(path):
