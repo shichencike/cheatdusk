@@ -13,6 +13,30 @@ const TREE_SHADOW := Color(0, 0, 0, 0.28)
 const ICO_BG := Color("e9d7ab")
 const ICO_INK := Color("241708")
 
+## v0.151 公共领域素材图标（Lorc / game-icons.net，CC BY 3.0，游戏内署名）。
+## 6 类：battle/merchant/campfire/elite/unknown/boss；缓存 Texture2D，避免重复 load。
+static var _icon_tex: Dictionary = {}
+static func node_texture(ico: String) -> Texture2D:
+	if _icon_tex.has(ico):
+		return _icon_tex[ico] as Texture2D
+	var path := "res://data/icons/map_%s.png" % ico
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_icon_tex[ico] = tex
+	return tex
+
+## 把节点类型映射到 6 类素材图标键。
+static func node_icon_key(t: String) -> String:
+	match t:
+		"battle", "plague", "war": return "battle"
+		"merchant": return "merchant"
+		"campfire", "steam_room", "graveyard": return "campfire"
+		"elite": return "elite"
+		"event", "lightning", "magic_circle", "packrat", "start": return "unknown"
+		"boss", "death", "famine", "final_boss": return "boss"
+		_: return "unknown"
+
 ## 章节主题（第 1 章雾沼淡黄绿 / 第 2 章密林灰白枯木；v0.137 起启用前两章）
 const THEMES := {
 	"plague": {"paper": Color("a9ae82"), "leaf": Color("33421f")},

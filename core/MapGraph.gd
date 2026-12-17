@@ -196,10 +196,18 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 			left -= add
 			li += 2
 
-	# ---- 坐标：x 由层号推进(左→右)，y 用域扭曲错落(纵向绕) ----
+	# ---- 坐标：x 由层号推进(左→右)；y 在同层内均匀铺开，绝不叠罗汉 ----
+	# v0.152 修重叠：v0.151 用「全局 6 槽」分配，但节点总数 8~15 > 6，槽位耗尽后
+	# 多个节点被挤到同一 y —— seed=12345 实测重叠 2.7px。根因是模型本身错：
+	# 跨层靠 x 间隔（层距 x_step≈13~16%，world 宽≥1776px → 每层相隔≥230px）绝无可能相撞，
+	# 真正需要错开的只有「同层节点」。故改为层内 j 均匀分布：同层间隔 = span/(w-1)，
+	# w 最大 5（长夜），span=76% → 间隔 19%，在最小视口 960×540(area_y≈408)下也有 ≈77px，
+	# 稳过 60px 按钮；纵向微扰仅 ±0.5% 不影响间隔。
 	var x_start: float = 7.0
 	var x_end: float = 93.0
 	var x_step: float = (x_end - x_start - 8.0) / float(K + 1)
+	var Y_MIN: float = 14.0
+	var Y_MAX: float = 90.0
 	var layers: Array = []    # layers[li] = [ [type,x,y,token], ... ]
 	var type_pool: Array = ["battle", "battle", "battle", "event", "campfire",
 		"merchant", "elite", "battle", "event", "steam_room", "magic_circle",
@@ -208,9 +216,12 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 		var w: int = int(widths[li])
 		var band: Array = []
 		for j in range(w):
+			# 跨层横向微扰（幅度小，层距远大于按钮，不影响间距）
 			var wx: float = domain_warp(float(li) * 7.0 + float(j) * 2.3, seed)
-			var x: float = x_start + float(li + 1) * x_step + (wx - 0.5) * 4.0
-			var y: float = 14.0 + domain_warp(float(li) * 3.1 + float(j) * 5.7 + 0.5, seed + 401) * 72.0
+			var x: float = x_start + float(li + 1) * x_step + (wx - 0.5) * 3.0
+			# 同层纵向均匀铺开 + 极小 seed 微扰（±0.5%，不破坏 ≥60px 间隔）
+			var wy: float = hash01(float(seed) * 0.31 + float(li) * 5.0 + float(j) * 3.0, 6.0)
+			var y: float = Y_MIN + (float(j) / float(maxi(1, w - 1))) * (Y_MAX - Y_MIN) + (wy - 0.5) * 1.0
 			var r: float = hash01(float(seed) * 0.7 + float(li) * 13.0 + float(j) * 29.0, 5.0)
 			var t: String = String(type_pool[int(r * float(type_pool.size())) % type_pool.size()])
 			band.append([t, x, y, ""])
@@ -289,28 +300,9 @@ static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes
 	for g in id_of[K - 1]:
 		(layout[g][4] as Array).append("%s%d" % [prefix, boss_gid])
 
-	# ---- 7. 间距松弛：域扭曲可能把节点挤到一起（叠罗汉），做确定性排斥迭代推开 ----
-	# 用屏幕像素距离判断（x%→约 11px/百分点，y%→约 6px/百分点），保证同层/跨层都不贴脸。
-	var min_px: float = 66.0
-	for _iter in range(6):
-		for a in range(layout.size()):
-			for b in range(a + 1, layout.size()):
-				var ax: float = float(layout[a][2]) * 11.0
-				var ay: float = float(layout[a][3]) * 6.2
-				var bx: float = float(layout[b][2]) * 11.0
-				var by: float = float(layout[b][3]) * 6.2
-				var dx: float = bx - ax
-				var dy: float = by - ay
-				var d: float = sqrt(dx * dx + dy * dy)
-				if d >= min_px or d < 0.001:
-					continue
-				var push: float = (min_px - d) * 0.5 / d
-				var ox: float = clampf(dx * push / 11.0, -3.0, 3.0)
-				var oy: float = clampf(dy * push / 6.2, -5.0, 5.0)
-				layout[a][2] = clampf(float(layout[a][2]) - ox, 5.0, 95.0)
-				layout[a][3] = clampf(float(layout[a][3]) - oy, 10.0, 90.0)
-				layout[b][2] = clampf(float(layout[b][2]) + ox, 5.0, 95.0)
-				layout[b][3] = clampf(float(layout[b][3]) + oy, 10.0, 90.0)
+	# v0.151：不再用不收敛的排斥松弛——坐标已由唯一槽位网格保证纵向不重叠。
+	# start(y=50,x≈4) 与 boss(y=50,x≈93) 在最左/最右端，与相邻层 x 相隔一整个 x_step，
+	# 横向距离远超 60px 按钮，不会贴脸。
 	return layout
 
 ## 给全局序号 from 的节点追加指向 to 的出边（存字符串 id，与既有 _node/reachable 契约一致）。

@@ -411,7 +411,8 @@ class LegendBar extends Control:
 		for row in rows:
 			max_tw = maxf(max_tw, font.get_string_size(String(row.get("label", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz)).x)
 		var w := pad * 2.0 + label_gap + max_tw
-		var h := pad * 2.0 + lh * float(rows.size())
+		var credit_lh := 15.0
+		var h := pad * 2.0 + lh * float(rows.size()) + credit_lh
 		var x0 := size.x - w - 12.0
 		var y0 := size.y - 52.0 - h - 10.0
 		draw_rect(Rect2(x0, y0, w, h), Color("d8c79c", 0.92), true)
@@ -419,15 +420,23 @@ class LegendBar extends Control:
 		draw_rect(Rect2(x0 + 3, y0 + 3, w - 6, h - 6), Color("8a6c34", 0.35), false, 1.0)
 		var cy := y0 + pad + lh * 0.5
 		for row in rows:
-			var col: Color = row.get("color", Color("bdc3c7"))
 			var c := Vector2(x0 + pad + icon_r, cy)
-			draw_circle(c, icon_r, col)
-			draw_arc(c, icon_r, 0.0, TAU, 16, Color("2b1d0e", 0.8), 1.2)
-			var ico := "battle" if String(row.get("key", "")) == "boss" else String(row.get("key", ""))
-			MapArt.draw_node_icon_tinted(self, c, icon_r * 0.72, ico, Color("241708", 0.9), Color("f4e7c4"))
+			# v0.151：对照表也用公共领域素材图标（无色底）
+			var ico := String(row.get("key", "unknown"))
+			if ico == "event": ico = "unknown"
+			var tex: Texture2D = MapArt.node_texture(ico)
+			if tex != null:
+				var ts := 20.0
+				draw_texture_rect(tex, Rect2(c - Vector2(ts, ts) * 0.5, Vector2(ts, ts)), false, Color(1, 1, 1, 0.92))
+			else:
+				MapArt.draw_node_icon(self, c, icon_r * 0.8, ico, false)
 			draw_string(font, Vector2(x0 + pad + label_gap, cy + fsz * 0.35), String(row.get("label", "")),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz), Color("3a2a16"))
 			cy += lh
+		# CC BY 3.0 署名（素材授权要求）
+		var credit_font_sz := 8.0
+		draw_string(font, Vector2(x0 + pad, cy + 2.0), "图标: Lorc / game-icons.net (CC BY 3.0)",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(credit_font_sz), Color("6b5334", 0.8))
 
 func _build_status() -> void:
 	_status = Label.new()
@@ -1204,25 +1213,25 @@ class NodeIconButton extends Button:
 
 	func _draw() -> void:
 		var c := Rect2(Vector2.ZERO, size).get_center()
-		var radius := mini(size.x, size.y) * 0.46
 		var dim := (state == "locked" or state == "visited")
-		# v0.150 原创六色：色底圆（木刻描边）+ 墨图标。一眼认色=认类型，认不出看右下对照表。
-		var dimmed := dim
-		var base: Color = color_hex if not dimmed else Color(color_hex.r, color_hex.g, color_hex.b, 0.34)
-		# 色底
-		draw_circle(c, radius, base)
-		# 木刻深描边（首领加粗一圈金环强调分量）
-		draw_arc(c, radius, 0.0, TAU, 24, Color("2b1d0e", 0.85 if not dimmed else 0.4), 2.0)
-		if color_key_is_boss():
-			draw_arc(c, radius + 3.0, 0.0, TAU, 24, Color("f1c40f", 0.9), 2.5)
-		# 可达脉冲光环（能点这里的引导）
+		# v0.151 公共领域素材：只留图标、去掉色底。状态靠墨色深浅 + 晕圈表达。
 		if state == "reachable":
-			draw_arc(c, radius + 5.0, 0.0, TAU, 24, Color("fff3c4", 0.35 + sin(_pulse) * 0.22), 2.5)
+			draw_arc(c, 27.0, 0.0, TAU, 24, Color("fff3c4", 0.32 + sin(_pulse) * 0.20), 2.5)
 		if state == "current":
-			draw_arc(c, radius + 4.0, 0.0, TAU, 24, Color("6b4520", 0.55), 3.0)
-		# 图标：画在色底上，用纸色高对比墨稿
-		var ico_col := Color("241708", 0.9 if not dimmed else 0.45)
-		MapArt.draw_node_icon_tinted(self, c, radius * 0.72, _icon_key(icon_type), ico_col, Color("f4e7c4"))
+			draw_arc(c, 27.0, 0.0, TAU, 24, Color("6b4520", 0.55), 2.5)
+		if color_key_is_boss():
+			draw_arc(c, 29.0, 0.0, TAU, 24, Color("b8860b", 0.85 if not dim else 0.4), 2.0)
+		var ico := MapArt.node_icon_key(icon_type)
+		var tex: Texture2D = MapArt.node_texture(ico)
+		if tex != null:
+			# 远处节点也要看得清：dim 只轻微淡化，不全灰掉
+			var mod := Color(1, 1, 1, 0.68 if dim else 1.0)
+			var ts := Vector2(50, 50)
+			draw_texture_rect(tex, Rect2(c - ts * 0.5, ts), false, mod)
+		else:
+			# 兜底：贴图缺失时回落旧代码剪影
+			var ico_col := Color("241708", 0.9 if not dim else 0.45)
+			MapArt.draw_node_icon(self, c, 20.0, _icon_key(icon_type), dim)
 
 
 	func color_key_is_boss() -> bool:
