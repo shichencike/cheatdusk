@@ -412,10 +412,21 @@ func unfold_map(parts: Dictionary, opts: Dictionary = {}) -> void:
 	stagger(nodes, "nodePop")
 	var piece: Node = parts.get("piece") as Node
 	if piece != null:
+		# v0.153 修棋子悬空：pieceDrop 会把棋子临时上移 70px 再落回 orig_pos，
+		# 若此刻就启动 pawnBreathe（基于 position:y 的循环），它会捕获掉落起点 y 当基准，
+		# 与 pieceDrop 争抢 position:y 且永久循环胜出 → 棋子永远卡在节点上方 70px。
+		# 修复：先停旧呼吸，等 pieceDrop 真正落位后再启动呼吸，确保 oy 是归位后的正确值。
+		set_loop(piece, "pawnBreathe", false)
 		var popts: Dictionary = {}
 		if opts.has("on_done"):
 			popts["on_end"] = opts["on_done"]
-		play(piece, "pieceDrop", popts)
+		var drop_tw: Tween = play(piece, "pieceDrop", popts)
+		if drop_tw != null:
+			drop_tw.finished.connect(func():
+				if is_instance_valid(piece):
+					set_loop(piece, "pawnBreathe", true))
+		else:
+			set_loop(piece, "pawnBreathe", true)
 	else:
 		# 无棋子时用一个极短 tween 兜底回调
 		if opts.has("on_done"):
@@ -428,9 +439,7 @@ func unfold_map(parts: Dictionary, opts: Dictionary = {}) -> void:
 	var hud: Array = parts.get("hud", [])
 	for i in range(hud.size()):
 		play(hud[i] as Node, "hudIn", {"i": i})
-	# 常驻：棋子呼吸
-	if piece != null:
-		set_loop(piece, "pawnBreathe", true)
+	# 棋子呼吸已改到 pieceDrop 落位后启动（见上方），此处不再立即启动，避免捕获掉落起点 y。
 	_log("debug", "unfold_map 编排：纸1+光1+路径%d+节点%d+棋子1+HUD%d" % [
 		routes.size(), nodes.size(), hud.size()])
 
