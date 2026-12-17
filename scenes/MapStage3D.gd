@@ -51,7 +51,9 @@ func build() -> void:
 	var fine := PerfGuard.show_fine_props()
 	# v0.141：斜俯视（俯角约 58°）——垂直俯视下立体造型会塌成圆片，斜角才露侧面厚度。
 	# 2D 热区↔3D 实体对齐靠 screen_to_world 反投影（已测往返误差 0），与相机角度无关。
-	camera = Factory.make_camera(self, "MapCamera", 13.0, 9.0, 6.0, -0.04)
+	# v0.147：一页沙盘集中在纸面中央窄带，相机拉近（size 13→10.8）让这页占满画面，
+	# 斜俯视约 55° 保持原作"低头看桌上纸"的机位（height 9 / z 6 已由 look_at 形成俯角）。
+	camera = Factory.make_camera(self, "MapCamera", 10.8, 9.0, 6.0, -0.04)
 	_breath_base_size = camera.size
 	_breath_base_pos = camera.position
 	Factory.make_tabletop(self)
@@ -156,15 +158,14 @@ func clear_map_content() -> void:
 	_node_entities.clear()
 
 func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> void:
-	# v0.142 T2 连线三态：已走=实线发光金 / 当前可达=脉冲亮金 / 锁定=灰细刻痕。
+	# v0.147 真换本：原作路径 = **粗黑短虚线刻痕**（像墨线/刻在纸上的短划）。
+	# 整页暖光全可见，路径不发光、不染金；已走只是墨色略深、可达略浓，语义靠虚实强弱，
+	# 仍保留三态但都在"墨色"范畴内（发光金线是 StS 病根，已删除）。
 	# 路径段格式 [from_world, to_world, from_id, to_id]（后两项可选，兼容旧两段格式）。
 	_path_segments.clear()
-	var col_locked := Color("6a6458", 0.42)
-	var col_lit := Color("e8c14a", 0.95)
-	var col_done := Color("d9b454", 0.85)
-	# v0.144 换本：原作路径是「纸上断续的墨色虚线刻痕」，不是连续发光实线。
-	# 每个传入的短线小节段做 60% 实 / 40% 空——从俯视看是虚线。锁定时用墨黑，
-	# 可达/已走才染金，保持三态语义。
+	var col_locked := Color("4a3720", 0.55)     # 淡墨刻痕
+	var col_lit := Color("241708", 0.95)        # 可达：浓墨
+	var col_done := Color("3a2a16", 0.80)       # 已走：中墨
 	for seg in paths:
 		if not (seg is Array) or seg.size() < 2:
 			continue
@@ -176,7 +177,6 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 		var len := dir.length()
 		if len < 0.005:
 			continue
-		# 边状态：目标可达 → 亮；两端都已走 → 金实；否则墨色锁定。
 		var fs := String(edge_states.get(from_id, "locked"))
 		var ts := String(edge_states.get(to_id, "locked"))
 		var col := col_locked
@@ -186,29 +186,27 @@ func _build_paths(paths: Array, fine: bool, edge_states: Dictionary = {}) -> voi
 			is_lit = true
 		elif fs in ["current", "visited"] and ts in ["current", "visited"]:
 			col = col_done
-		# 虚线：这一小节只在前 58% 落笔，后段留白
-		var dash_len := len * 0.58
+		# 短虚线：这一小节前 62% 落笔、后段留白；笔画加粗（宽 0.034）显墨线感。
+		var dash_len := len * 0.62
 		if dash_len < 0.01:
 			continue
-		var dash_center := a + dir * 0.29
+		var dash_center := a + dir * 0.31
 		var m := MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(dash_len, 0.006, 0.020)
+		box.size = Vector3(dash_len, 0.006, 0.034)
 		m.mesh = box
 		var mat := Factory.make_material(col, 0.95)
-		mat.emission_enabled = is_lit
-		if is_lit:
-			mat.emission = col_lit
-			mat.emission_energy_multiplier = 0.8
+		mat.emission_enabled = false   # 墨线不发光
 		m.material_override = mat
 		m.position = Vector3(dash_center.x, 0.026, dash_center.z)
 		m.rotation.y = -atan2(dir.z, dir.x)
 		_content.add_child(m)
 		_path_segments.append([m, is_lit])
 
-## v0.142 T2：可达路径的脉冲呼吸（灯串感），随 _process 的相位驱动。
+## v0.147：可达墨线只做极轻微的呼吸浓淡（不发光）——原作是静态墨痕，
+## 保留一丝呼吸仅作"下一步从这里走"的软引导，绝不恢复 StS 式发光灯串。
 func _tick_path_pulse(t: float) -> void:
-	var pulse := 0.55 + sin(t * 3.0) * 0.35
+	var a := 0.88 + sin(t * 2.0) * 0.10
 	for entry in _path_segments:
 		if not (entry is Array) or entry.size() < 2:
 			continue
@@ -219,32 +217,39 @@ func _tick_path_pulse(t: float) -> void:
 			continue
 		var mat := m.material_override as StandardMaterial3D
 		if mat != null:
-			mat.emission_energy_multiplier = pulse
+			var c: Color = mat.albedo_color
+			mat.albedo_color = Color(c.r, c.g, c.b, a)
 
 func _build_trees(trees: Array, fine: bool, theme: String = "plague") -> void:
-	# 3D 低模松树：三层锥叠 + 树干。v0.142 T4：按主题换叶色（雾沼暗绿 / 密林灰白枯枝）。
-	var leaf := Color("33422a")
-	var trunk := Color("4a3520")
+	# v0.147 真换本：原作松树是**浅黄褐低模尖锥**、密集成墙夹出窄通道（t3168s/t4974s），
+	# 颜色与纸面同色系（不是深绿背景点缀）。少量深褐枯树做层次。树坐标由 MapScreen
+	# 生成成两道墙传入，这里只负责造型与配色。
+	var leaf_a := Color("bfa063")   # 浅黄褐松针（与羊皮纸同色系但略深，显出锯齿墙）
+	var leaf_b := Color("9c7f45")   # 深一档，深浅交替造层次
+	var trunk := Color("5c4426")
 	if theme == "death":
-		leaf = Color("5c5a52")   # 密林灰白枯叶
-		trunk = Color("3a3630")
+		leaf_a = Color("b9b49c")    # 密林灰白枯叶
+		leaf_b = Color("9e9a84")
+		trunk = Color("554f42")
 	elif theme == "famine":
-		leaf = Color("6b5a2a")
+		leaf_a = Color("cbb168")
 	elif theme == "war":
-		leaf = Color("5a3028")
+		leaf_a = Color("b89666")
 	var count := trees.size()
 	if not fine:
-		count = mini(count, 24)
+		count = mini(count, 80)   # 树墙是核心质感，低配也保留大部分密度
 	for i in range(count):
 		var w: Vector3 = trees[i]
-		var s := 0.72 + float(i % 5) * 0.09
+		# 交替深浅 + 高低，避免整墙一个色一块砖；靠 seed 式 i 扰动。
+		var leaf := leaf_a if i % 3 != 0 else leaf_b
+		var s := 0.90 + float(i % 4) * 0.11
 		var t := Node3D.new()
 		t.name = "Pine3D_%d" % i
 		t.position = Vector3(w.x, 0.02, w.z)
 		Factory.make_cylinder(t, Vector3(0, 0.10 * s, 0), 0.035 * s, 0.20 * s, trunk, Color(0,0,0,0), 6)
-		Factory.make_cone(t, Vector3(0, 0.30 * s, 0), 0.15 * s, 0.28 * s, leaf, Color(0,0,0,0), 7)
-		Factory.make_cone(t, Vector3(0, 0.42 * s, 0), 0.12 * s, 0.24 * s, leaf, Color(0,0,0,0), 7)
-		Factory.make_cone(t, Vector3(0, 0.54 * s, 0), 0.09 * s, 0.20 * s, leaf, Color(0,0,0,0), 7)
+		Factory.make_cone(t, Vector3(0, 0.30 * s, 0), 0.17 * s, 0.30 * s, leaf, Color(0,0,0,0), 6)
+		Factory.make_cone(t, Vector3(0, 0.46 * s, 0), 0.13 * s, 0.26 * s, leaf, Color(0,0,0,0), 6)
+		Factory.make_cone(t, Vector3(0, 0.60 * s, 0), 0.09 * s, 0.22 * s, leaf, Color(0,0,0,0), 6)
 		_content.add_child(t)
 
 ## 更新单个节点状态（走格/读档后刷新），不重建整张图。
@@ -313,17 +318,12 @@ func set_node_state(id: String, state: String) -> void:
 		MapNode3D.apply_state(ent, state)
 		_apply_fog(ent, state)
 
-## v0.142 T3 暗灯：未揭示(locked)节点的材质整体压暗（降 albedo + emission），
-## 可达/已访问/当前则恢复原始亮度。对应原作"把桌灯调暗只照亮前面几步"——
-## 氛围即机制（防分析瘫痪）。不用黑色几何盖顶——那样俯视会变成大黑盘、挡住造型。
-func _apply_fog(ent: Node3D, state: String) -> void:
-	# v0.142 T5 三态照明：lit 全亮 / dim 半亮轮廓（前路再两层）/ locked 沉暗。
-	var level := 0
-	if state == "locked":
-		level = 2
-	elif state == "dim":
-		level = 1
-	_dim_materials_recursive(ent, level)
+## v0.147 真换本：删暗灯压黑。原作逐帧取证（t3168s/t4974s/t4992s）确认——
+## **没有暗灯**：整页纸被暖橙烛光全照亮，四周只有自然暗角，所有实物都看得见。
+## 未知感来自"这物件是什么/下页翻出什么"，不是"节点藏在哪"。
+## 保留函数签名供 set_node_state 兼容调用，但刻意 no-op：绝不再压暗任何节点。
+func _apply_fog(_ent: Node3D, _state: String) -> void:
+	pass
 
 ## level: 0=全亮, 1=半亮轮廓, 2=沉暗。
 func _dim_materials_recursive(node: Node, level: int) -> void:

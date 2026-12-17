@@ -137,21 +137,28 @@ func _build_3d_content() -> void:
 				state = "visited"
 		nodes.append({"id": id, "type": String(node.get("type", "event")),
 			"theme": theme, "world": world, "state": state})
-	# 松树：复用 MapArt 的固定散布，反投影到纸面；避开节点带（离所有节点太近的跳过）
+	# v0.147 真换本：松树**密集成两道墙夹出中央窄通道**（原作 t3168s/t4974s 的"森林夹道"）。
+	# 节点集中在逻辑 x∈[30,70]，两侧 x<28 / x>72 全是树墙：左墙 + 右墙，各铺 2~3 列 × 沿 y 密排。
+	# 少量树带轻微 x 抖动，避免齐刷刷一排；y 覆盖整页，让通道从近端一直夹到远端 boss。
 	var trees: Array = []
-	var node_locs: Array = []
-	for entry in _chapter.get("layout", []):
-		node_locs.append(to_screen.call(_place(String(entry[0]))))
-	for t in MapArt.tree_positions(38):
-		var p := Vector2(float(t[0]) * 10.0 * area.x / MAP_W, float(t[1]) * 6.2 * area.y / MAP_H)
-		var too_close := false
-		for nl in node_locs:
-			if p.distance_to(nl) < 34.0:
-				too_close = true
-				break
-		if too_close:
-			continue
-		trees.append(_screen_to_map_world(Vector2(p.x, p.y + top_off)))
+	# 紧贴节点带（节点 x∈34~66）：左墙 22~31、右墙 69~78，中间只留约 38 宽的通道。
+	var cols_left := [20.0, 25.0, 30.0]
+	var cols_right := [70.0, 75.0, 80.0]
+	var y_start := 4.0
+	var y_end := 98.0
+	var y_step := 6.5
+	var ci := 0
+	for band in [cols_left, cols_right]:
+		for yy in range(int((y_end - y_start) / y_step) + 1):
+			for cx in band:
+				var jx := (MapGraph.hash01(float(ci) * 1.7, float(ci % 7)) - 0.5) * 4.0
+				var lx: float = float(cx) + jx
+				var ly := y_start + float(yy) * y_step + (MapGraph.hash01(float(ci), 9.3) - 0.5) * 5.0
+				# lx/ly 是 0~100 逻辑百分比；_place 返回值是已乘 MAP_W/MAP_H 的坐标，
+				# 这里没有经过 _place，所以按百分比除 100 映射到 area（不能除 MAP_W/MAP_H）。
+				var p := Vector2(lx / 100.0 * area.x, ly / 100.0 * area.y)
+				trees.append(_screen_to_map_world(Vector2(p.x, p.y + top_off)))
+				ci += 1
 	# 路径：贝塞尔采样成短线段，贴纸面刻痕
 	var paths: Array = []
 	for entry in _chapter.get("layout", []):
@@ -300,6 +307,34 @@ func _build_map_area() -> void:
 	_sheen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sheen.modulate.a = 0.0
 	_map_area.add_child(_sheen)
+	# v0.147 真换本：四角暗角（vignette）——原作整页暖光照亮、四角沉入黑色的关键氛围。
+	# 自绘径向渐暗叠在 3D 舞台之上（_map_area 在 3D 之上，MOUSE_FILTER_IGNORE 不挡点击）。
+	var vig := VignetteLayer.new()
+	vig.name = "Vignette"
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_area.add_child(vig)
+
+## v0.147：径向暗角——中心透明、四角浓黑，模拟原作暖烛光"中心亮边缘暗"。
+## 用多层矩形环逐层加深近似径向渐变，无需 shader，Web/headless 一致。
+class VignetteLayer extends Control:
+	func _draw() -> void:
+		var s := size
+		if s.x < 1.0 or s.y < 1.0:
+			return
+		# 从四边向内叠窄带：越贴边越黑，中心大面积留亮（原作暖烛光中心亮、四角沉黑）。
+		# 四角会被横竖两带叠加 → 自然比四边中点更黑，正是 vignette 的形状。
+		var band := minf(s.x, s.y) * 0.34
+		var layers := 9
+		for i in range(layers):
+			var t := float(i + 1) / float(layers)     # 0.11 .. 1.0
+			var d := band * (1.0 - t) + 6.0           # t 大→贴边窄带；t 小→深入宽带
+			var a := 0.055 * t * t + 0.008            # 越贴边越黑
+			var col := Color("0b0704", a)
+			draw_rect(Rect2(0, 0, s.x, d), col, true)
+			draw_rect(Rect2(0, s.y - d, s.x, d), col, true)
+			draw_rect(Rect2(0, 0, d, s.y), col, true)
+			draw_rect(Rect2(s.x - d, 0, d, s.y), col, true)
 
 ## 地图纸自绘层：程序化羊皮纸 + 松树散布 + 贝塞尔虚线路径。
 ## 通过 host 反查 MapScreen 的布局与章节主题，保持与节点按钮坐标一致。
@@ -385,11 +420,9 @@ func _build_status() -> void:
 	_status.add_theme_color_override("font_color", UIFactory.C_TEXT)
 	add_child(_status)
 	_hud_nodes.append(_status)
-	# v0.142 T1 修复：图例独立成 HUD 层挂根节点，3D 模式隐藏 _paper 时仍显示。
-	var legend_bar := LegendBar.new()
-	legend_bar.name = "LegendBar"
-	legend_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(legend_bar)
+	# v0.147 真换本：原作地图**无图例、无文字标签**——节点类型靠实物造型辨认
+	# （骷髅=战斗、篝火=休整、麻袋=商人、捕兽夹=精英）。删除 v0.142 语义色图例条，
+	# 避免 StS 式"先看图例再规划"的 UI 感。LegendBar 类保留供纯 2D 回退/测试兼容，但不再挂载。
 
 func _build_map() -> void:
 	var logger := get_node_or_null("/root/Logger")
@@ -1098,20 +1131,12 @@ class NodeIconButton extends Button:
 		# v0.141：3D 实体模式——按钮退为透明热区，只画可达/首领的文字标签，
 		# 造型/光环由下方 3D 实体负责，避免 2D 圆片盖住立体造型。
 		if flat3d:
-			if state == "reachable" or state == "visited" or icon_type.contains("boss") or icon_type == "final_boss":
-				if not label_text.is_empty():
-					var font3: Font = ThemeDB.fallback_font
-					var fz3 := 12
-					var tw3 := font3.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fz3).x
-					var col3 := Color("ffe9a8") if state == "reachable" else Color("d8cdb4", 0.8)
-					var bar := Rect2(c.x - tw3 * 0.5 - 5, size.y - 16, tw3 + 10, 15)
-					# v0.142 T1：标签底条染节点语义色（淡）——2D 回退模式也有色彩编码
-					draw_rect(bar, Color("1a1108", 0.72), true)
-					var accent: Color = MapGraph.node_color(icon_type)
-					accent.a = 0.55
-					draw_rect(Rect2(bar.position.x, bar.end.y - 2.0, bar.size.x, 2.0), accent, true)
-					draw_string(font3, Vector2(c.x - tw3 * 0.5, size.y - 5), label_text,
-						HORIZONTAL_ALIGNMENT_LEFT, -1, fz3, col3)
+			# v0.147 真换本：原作节点**无文字标签**，类型靠实物造型辨认（骷髅/篝火/麻袋/捕兽夹）。
+			# 删除 v0.142 的中文标签 + 语义色条——那是 StS 式 UI 图标观感。3D 实体本身即全部信息。
+			# 仅当前可达节点给一圈极淡暖光脚斑提示"能点这里"，其余一律不画。
+			if state == "reachable":
+				var pr := mini(size.x, size.y) * 0.40
+				draw_arc(c, pr, 0.0, TAU, 24, Color("ffcf88", 0.22 + sin(_pulse) * 0.08), 2.0)
 			return
 		var radius := mini(size.x, size.y) * 0.42
 		var dim := (state == "locked" or state == "visited")

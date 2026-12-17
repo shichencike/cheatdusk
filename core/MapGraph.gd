@@ -99,165 +99,115 @@ const NODE_TYPES: Array[String] = [
 	"packrat", "packrat",  # v0.124 消耗品补给节点（权重 2/16，保证多数地图能遇到）
 ]
 
-## v0.144 骨架换本：Perlin Worm 蜿蜒小径 + 少量短分叉，取代杀戮尖塔式 10层×4列 DAG。
-## 病根（用户点破）：StS 全可见分层图"一眼看穿、规划最优、久必弃"；原作是
-## "灯照一条蜿蜒小径、木棋子一步步走、走近才认出节点"。这里换的就是拓扑骨架：
-##   主路 26 点由噪声驱动转向角逐步积分（真 Perlin Worm：在蠕虫位置采样 hash01，
-##   零均值、高熵、种子换一条形态），y 严格从底到顶保证连通；再在 3 处岔出
-##   短支线（分 2 步即汇回主路，对应原作"分一下很快汇合"）。总节点仍 33（基线不破）。
-## 返回格式、extra_nodes、boss 汇合、类型分配、lock-key 全部保持上层契约不变。
+## v0.147 真换本：原作式「一页纸沙盘」骨架。
+## 遗弃 v0.144 的 Perlin Worm 33 节点长路（那是 StS 式一眼看穿、被用户骂"换汤不换药"的病根）。
+## 原作一页 = 一小段路 + 菱形岔 + 几个无标签小实物，一页看完（见 t4974s/t3168s/t4992s 三帧交叉）。
+## 这里把「一章」定义为「一页」：全页节点压缩在纸面中央 30~70 的窄带，y 从底 88 到顶 12；
+## 两侧 x<28 / x>72 留给密林墙。拓扑：起点→直路→菱形岔(左右两支)→汇合→boss，一眼看全。
+## 保留上层全部契约：id/type/x/y/next 五元组 + entry[5] token、boss 前休整、lock-key、确定性 seed。
+## 节点总数从 33 降到 ~12（一页装得下）；测试断言随之更新。
 static func gen_layout(prefix: String, boss_type: String, seed: int, extra_nodes: int = 0) -> Array:
-	var y_bot := 88.0
-	var y_top := 15.0
-	var main_count := 26 + maxi(0, extra_nodes / 3)   # 长夜加注：路更长（每 3 点摊 1 个）
-	# ---- 1) Perlin Worm 主路：噪声驱动转向角，y 匀速从底到顶，x 蛇形摆动 ----
-	var main_pts: Array = []       # Vector2(x%, y%)
-	var x := 50.0
-	var angle := 0.0
-	var step_x := 7.0
-	var turn := 2.2                # 转向噪声强度（高熵：折返多、不可预测）
-	var spatial := 0.4             # 噪声沿步数推进速度
-	main_pts.append(Vector2(snappedf(x, 0.1), y_bot))
-	for i in range(1, main_count):
-		var y := snappedf(y_bot - (y_bot - y_top) * float(i) / float(main_count - 1), 0.1)
-		# 真 Perlin Worm：在蠕虫"当前位置"(i, x) 采样零均值 hash，累积到转向角。
-		var drive := hash01(float(i) * spatial + x * 0.08, float(seed) * 1.7) - 0.5
-		angle = clampf(angle + drive * turn, -1.25, 1.25)
-		x += sin(angle) * step_x
-		if x < 15.0:
-			x = 15.0
-			angle = -absf(angle) * 0.6   # 左墙软反弹，防贴墙卡死
-		elif x > 85.0:
-			x = 85.0
-			angle = absf(angle) * 0.6    # 右墙软反弹
-		main_pts.append(Vector2(snappedf(x, 0.1), y))
-	# ---- 2) 建主路节点（id/type/坐标/next 占位）----
+	# 一页沙盘的手工骨架：每项是 [type, x%, y%, nextId后缀数组, token, scalePreset]
+	# x 集中在 30~70 窄带（留出两侧树墙），y 底(88)→顶(12)。菱形岔：c2 分左右，c9 汇合。
+	# 物件角色由 seed 决定性分配，让两章的"这页摆什么"不同，但拓扑恒定（原作手工单元+程序连接）。
+	var skel: Array = []
+	var mirror := hash01(float(seed) * 0.37, 7.1) > 0.5
+	var fork_y := 54.0 + hash01(float(seed), 3.3) * 4.0   # 岔口高度微扰
+	# 0 起点(近端) 1 路面小物 2 岔口(骷髅) 3-4 左支 5-6 右支 7 汇合 8 boss前休整 9 boss(远端图腾)
+	skel.append(["start",     50, 88, [1], "", 0.95])
+	skel.append(["event",     50, 76, [2], "", 0.92])          # 路面小物：石堆/麻袋
+	skel.append(["event",     50, fork_y, [3, 5], "", 1.05])   # 菱形岔起点：骷髅 → 左a3/右a5
+	skel.append(["battle",    34, 46, [4], "", 1.0])           # 左支：面具伏击
+	skel.append(["campfire",  34, 32, [7], "", 0.9])           # 左支尽头：篝火 → 汇合a7
+	skel.append(["merchant",  66, 46, [6], "", 1.0])           # 右支：麻袋商人
+	skel.append(["elite",     66, 32, [7], "", 1.1])           # 右支尽头：精英捕兽夹 → 汇合a7
+	skel.append(["battle",    50, 26, [8], "", 0.95])          # 汇合直路
+	skel.append(["campfire",  50, 22, [9], "", 0.9])           # boss 前休整
+	skel.append([boss_type,   50, 12, [], "", 1.5])            # 远端：图腾 boss
+	# 镜像：seed 决定左右支对调（物件位置换边），拓扑不变，制造"两页摆设不同"。
+	if mirror:
+		var swap_pairs := [[3, 5], [4, 6]]
+		for p in swap_pairs:
+			var a: int = p[0]
+			var b: int = p[1]
+			var ax: float = float(skel[a][1])
+			skel[a][1] = skel[b][1]
+			skel[b][1] = ax
+	# 类型微调：普通 node 按 seed 在 event/battle 间轮换（保持 event>=1、boss 唯一）。
+	var roll_types := ["steam_room", "lightning", "magic_circle", "graveyard", "packrat"]
 	var layout: Array = []
-	var main_ids: Array = []
-	var n := 0
-	var event_drought := 0
-	for i in range(main_count):
-		var id := "%s%d" % [prefix, n]
-		n += 1
-		main_ids.append(id)
-		var pt: Vector2 = main_pts[i]
-		var node_type := ""
-		if i == 0:
-			node_type = "start"
-		elif i == main_count - 1:
-			node_type = boss_type
-		elif i == main_count - 2:
-			node_type = "campfire"   # boss 前一层强制休整（含分叉，下面统一处理）
-		else:
-			var rolled := String(NODE_TYPES[(i * 5 + seed) % NODE_TYPES.size()])
-			# 精英保护期：起点后 2 步内无精英（贴新手节奏）
-			if i <= 2 and rolled == "elite":
-				rolled = "battle"
-			# 反连续 RNG：干旱越久，event 挤掉普通战斗的概率越高（上限 0.6）
-			var event_chance: float = mini(0.6, float(event_drought) * 0.15)
-			if rolled == "battle" and hash01(float(i * 11), float(seed) + 7.3) < event_chance:
-				rolled = "event"
-			if rolled == "event":
-				event_drought = 0
-			else:
-				event_drought += 1
-			node_type = rolled
-		layout.append([id, node_type, pt.x, pt.y, []])
-	# 主路 next：顺序相连（蜿蜒小径就是一条链）
-	for i in range(main_count - 1):
-		(layout[i][4] as Array).append(main_ids[i + 1])
-	# ---- 3) 短分叉：在主路 3 处岔出，2 步内汇回主路（原作"短分叉很快汇合"）----
-	# 岔口避开起点/前2步/boss前休整/boss。每条支线最多 2 节点：from→[b0]→[b1]→汇回点。
-	# 用 id→entry 映射接线，避免 layout 数组下标与 id 序号错位。
-	var entry_by_id := {}
-	for entry in layout:
-		entry_by_id[String(entry[0])] = entry
-	var fork_slots := [6, 13, 20, 23]
-	if main_count > 26:
-		fork_slots.append(main_count - 8)
-	var fork_types := ["event", "merchant", "campfire"]
-	var extra_left := maxi(0, 33 - main_count)   # 总节点补齐到 33
-	# 把需要补的节点均摊到各岔口（轮转分配 1 个/岔，直到分完），保证补齐到 33 且不集中。
-	var slot_budget: Array = []
-	for si in range(fork_slots.size()):
-		slot_budget.append(0)
-	var remain := extra_left
-	while remain > 0:
-		var placed := false
-		for si in range(fork_slots.size()):
-			if remain <= 0:
-				break
-			if int(slot_budget[si]) < 2:
-				slot_budget[si] = int(slot_budget[si]) + 1
-				remain -= 1
-				placed = true
-		if not placed:
-			break
-	var fork_idx := 0
-	for si in range(fork_slots.size()):
-		var slot: int = fork_slots[si]
-		var budget: int = int(slot_budget[si])
-		if budget <= 0:
-			continue
-		var ai: int = clampi(int(slot), 3, main_count - 4)
-		var bi: int = ai + 2                      # 岔出 2 步后汇回
-		var a_pt: Vector2 = main_pts[ai]
-		var b_pt: Vector2 = main_pts[bi]
-		# 支线偏离主路：朝一侧摆开（x 方向，够明显但不越界）
-		var side := 1.0 if hash01(float(ai), float(seed) + 2.1) > 0.5 else -1.0
-		var off := side * (5.0 + hash01(float(bi), float(seed)) * 3.0)
-		# 支线节点：沿 a→b 插在 1/3、2/3 处，横向偏出小弧
-		var branch_ids: Array = []
-		for k in range(budget):
-			var t := float(k + 1) / float(budget + 1)
-			var bx := snappedf(lerpf(a_pt.x, b_pt.x, t) + off * sin(t * PI), 0.1)
-			var by := snappedf(lerpf(a_pt.y, b_pt.y, t), 0.1)
-			var bid := "%s%d" % [prefix, n]
-			n += 1
-			var btype := String(fork_types[fork_idx % fork_types.size()])
-			layout.append([bid, btype, bx, by, []])
-			entry_by_id[bid] = layout[layout.size() - 1]
-			branch_ids.append(bid)
-		# 接线：a → branch0 → branch1 → b；同时保留 a → a+1 主路直通（真分叉）
-		if branch_ids.size() >= 1:
-			var a_entry: Array = entry_by_id[String(main_ids[ai])]
-			(a_entry[4] as Array).append(String(branch_ids[0]))
-			for k in range(branch_ids.size() - 1):
-				var be: Array = entry_by_id[String(branch_ids[k])]
-				(be[4] as Array).append(String(branch_ids[k + 1]))
-			var last_entry: Array = entry_by_id[String(branch_ids[branch_ids.size() - 1])]
-			(last_entry[4] as Array).append(String(main_ids[bi]))
-		fork_idx += 1
-	# boss 前一层强制休整：把 next 直接指向 boss 的所有前驱统一改成休整。
-	# 主路倒数第 2 点必是前驱；支线若汇回点恰是 boss 前也覆盖。
-	var boss_id := String(main_ids[main_count - 1])
-	for entry in layout:
-		if String(entry[0]) == boss_id:
-			continue
-		var nx: Array = entry[4]
-		if nx.has(boss_id):
-			var num := int(String(entry[0]).trim_prefix(prefix))
-			entry[1] = "campfire" if num % 2 == 0 else "steam_room"
-	# ---- 4) lock-and-key 支线：最靠前 campfire 给毛皮，最靠后 merchant 认毛皮 ----
-	# 蜿蜒小径上 y 不再按层整齐，改按 y 极值选，保证 grant/shop 各恰好 1 个。
+	for i in range(skel.size()):
+		var s: Array = skel[i]
+		var t := String(s[0])
+		# 中间路面小物(索引1)按 seed 变成一种设施，给"这页是什么"增加差异
+		if i == 1:
+			t = String(roll_types[seed % roll_types.size()])
+		var id := "%s%d" % [prefix, i]
+		var nxt: Array = []
+		for j in s[3]:
+			nxt.append("%s%d" % [prefix, int(j)])
+		layout.append([id, t, float(s[1]), float(s[2]), nxt])
+	# lock-key：本页最早的篝火给毛皮、最靠前的商人认毛皮（y 大=近端最早）。
 	var grant_id := ""
 	var grant_y := -1.0
 	var shop_id := ""
 	var shop_y := 1e9
-	for entry in layout:
-		if String(entry[1]) == "campfire" and float(entry[3]) > grant_y:
-			grant_y = float(entry[3]); grant_id = String(entry[0])
-		if String(entry[1]) == "merchant" and float(entry[3]) < shop_y:
-			shop_y = float(entry[3]); shop_id = String(entry[0])
-	for entry in layout:
-		if String(entry[0]) == grant_id:
-			if entry.size() < 6:
-				entry.append("")
-			entry[5] = "grant_fur"
-		elif String(entry[0]) == shop_id:
-			if entry.size() < 6:
-				entry.append("")
-			entry[5] = "shop_fur"
+	for e in layout:
+		if String(e[1]) == "campfire" and float(e[3]) > grant_y:
+			grant_y = float(e[3]); grant_id = String(e[0])
+		if String(e[1]) in ["merchant", "packrat"] and float(e[3]) < shop_y:
+			shop_y = float(e[3]); shop_id = String(e[0])
+	var has_both := false
+	for e in layout:
+		if String(e[0]) == grant_id or String(e[0]) == shop_id:
+			has_both = true
+	if has_both and grant_id != shop_id:
+		for e in layout:
+			if String(e[0]) == grant_id:
+				e.append("grant_fur")
+			elif String(e[0]) == shop_id:
+				e.append("shop_fur")
+	# 若种子导致某章缺商人（镜像不会缺，这里兜底）：把路牌节点[1]改商人并给 shop。
+	var shop_n := 0
+	var grant_n := 0
+	for e in layout:
+		if e.size() > 5 and String(e[5]) == "shop_fur": shop_n += 1
+		if e.size() > 5 and String(e[5]) == "grant_fur": grant_n += 1
+	if shop_n == 0 or grant_n == 0:
+		for e in layout:
+			if e.size() > 5:
+				e.remove_at(5)
+		# 强制索引 4 为篝火、索引 5 为商人，补 token
+		layout[4][1] = "campfire"
+		layout[5][1] = "merchant"
+		layout[4].append("grant_fur")
+		layout[5].append("shop_fur")
+	# ---- 长夜加注（难度模式）：extra_nodes 个额外物件串成一条小支线，插在右支精英(a6)→汇合(a7)之间 ----
+	# 保持"一页看完"的紧凑沙盘，只是这条支线更长、物件更多（对应长夜"路更长更险"）。
+	# 拓扑：a6 → [n10 → n11 → ...] → a7（原来是 a6→a7）。总节点 = 10 + extra_nodes。
+	if extra_nodes > 0:
+		var tail_id := "%s%d" % [prefix, 6]     # 右支精英
+		var merge_id := "%s%d" % [prefix, 7]    # 汇合点
+		var chain_ids: Array = []
+		var types_pool := ["event", "battle", "campfire", "magic_circle", "graveyard", "lightning"]
+		for k in range(extra_nodes):
+			var nid := "%s%d" % [prefix, 10 + k]
+			chain_ids.append(nid)
+			var nt := String(types_pool[(k + seed) % types_pool.size()])
+			# 沿右支 x≈66 向中心收一点、y 在 a6(32) 与 a7(26) 之间细分，避免与既有节点重叠
+			var ny := 31.0 - float(k) * 0.8
+			var nx := 62.0 - float(k % 3) * 3.0
+			layout.append([nid, nt, nx, ny, []])
+		# 接线：tail(6) → chain[0] → ... → chain[last] → merge(7)
+		for e in layout:
+			if String(e[0]) == tail_id:
+				var nx0: Array = e[4]
+				nx0.clear()
+				nx0.append(chain_ids[0])
+		for k in range(chain_ids.size()):
+			for e in layout:
+				if String(e[0]) == String(chain_ids[k]):
+					e[4] = [chain_ids[k + 1]] if k + 1 < chain_ids.size() else [merge_id]
 	return layout
 
 ## 第一章（瘟疫骑士·雾沼）章节数据。
