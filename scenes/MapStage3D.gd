@@ -146,6 +146,10 @@ func build_map_content(nodes: Array, trees: Array = [], paths: Array = []) -> vo
 		_content.add_child(ent)
 		_node_entities[id] = ent
 		_apply_fog(ent, state)   # v0.142 T3：初始就按状态决定是否盖暗雾
+		# v0.148 原作化：节点改为画在纸上的 2D 墨符号（MapScreen 的 NodeIconButton 绘制）。
+		# 3D 实体保留为坐标锚点/状态载体/测试夹具，但不再渲染——否则立体模型会从 2D 符号下穿帮。
+		# 树墙/纸面/墨线/棋子仍由 3D 舞台渲染，构成原作"桌上沙盘"骨架。
+		ent.visible = false
 
 func clear_map_content() -> void:
 	_reveal_active = false

@@ -177,11 +177,7 @@ func _build_3d_content() -> void:
 				paths.append([prev, cur, from_id, String(nid)])
 				prev = cur
 	_stage3d.call("build_map_content", nodes, trees, paths)
-	# 3D 实体已就位 → 按钮退为透明热区（此前 _refresh 在 stage 延迟挂载前跑过，flat3d 仍是 false）
-	for id in _node_buttons.keys():
-		var b: NodeIconButton = _node_buttons[id]
-		b.flat3d = true
-		b.queue_redraw()
+	# v0.148 原作化：节点是画在纸上的 2D 墨符号，按钮常驻绘制（不再退为透明热区给 3D 模型让位）
 
 func _log_map(msg: String) -> void:
 	var logger := get_node_or_null("/root/Logger")
@@ -382,33 +378,46 @@ class MapCanvas extends Control:
 ## v0.142 T1 修复·独立图例条：挂在 MapScreen 根节点，不随 3D 模式隐藏的 _paper 消失。
 ## 桌面上的"牌局说明卡"——把颜色词汇直接摆出来，不逼玩家猜图标。
 class LegendBar extends Control:
+	## v0.148：原作没有 UI 图例条，但节点改成纯墨符号后玩家需要一张"桌上说明卡"。
+	## 做成右下角一小块羊皮纸卡片，逐行画墨符号小样 + 中文名——像摊在桌角的牌局说明，不抢沙盘。
+	const ROWS: Array = [
+		["battle", "战斗·面具"],
+		["campfire", "休整·篝火"],
+		["merchant", "商人·钱袋"],
+		["event", "未知·石堆"],
+		["lightning", "试炼·雷"],
+		["boss", "首领·骷髅"],
+	]
+
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var legend: Array = MapGraph.legend()
 		var font: Font = ThemeDB.fallback_font
-		var fsz := 11
-		var pad := 8.0
-		var gap := 14.0
-		var dot_r := 5.0
-		var total_w := pad * 2.0
-		for item in legend:
-			total_w += dot_r * 2.0 + 4.0 + font.get_string_size(String(item.get("label", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + gap
-		var x0 := maxf(8.0, size.x - total_w - 8.0)
-		# 定位在状态栏（底部 52px）正上方，纸面下沿处。
-		var y0 := size.y - 96.0
-		draw_rect(Rect2(x0, y0 - 4.0, total_w, 24.0), Color("140d06", 0.78), true)
-		draw_rect(Rect2(x0, y0 - 4.0, total_w, 24.0), Color("8a6c34", 0.7), false, 1.0)
-		var x := x0 + pad
-		for item in legend:
-			var col: Color = item.get("color", Color.WHITE)
-			var label := String(item.get("label", ""))
-			draw_circle(Vector2(x + dot_r, y0 + 8.0), dot_r, col)
-			draw_arc(Vector2(x + dot_r, y0 + 8.0), dot_r, 0.0, TAU, 12, Color("1a1108", 0.8), 1.0)
-			draw_string(font, Vector2(x + dot_r * 2.0 + 4.0, y0 + 12.0), label,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color("f0e4c8"))
-			x += dot_r * 2.0 + 4.0 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + gap
+		var fsz := 13.0
+		var lh := 25.0
+		var icon_r := 10.0
+		var pad := 10.0
+		var label_gap := icon_r * 2.0 + 8.0
+		var max_tw := 0.0
+		for row in ROWS:
+			max_tw = maxf(max_tw, font.get_string_size(String(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz)).x)
+		var w := pad * 2.0 + label_gap + max_tw
+		var h := pad * 2.0 + lh * float(ROWS.size())
+		# 右下角，状态栏（底部 52px）正上方，离右/下各留 12px。
+		var x0 := size.x - w - 12.0
+		var y0 := size.y - 52.0 - h - 10.0
+		# 羊皮纸卡片底 + 木色描边（桌上说明卡质感）
+		draw_rect(Rect2(x0, y0, w, h), Color("d8c79c", 0.90), true)
+		draw_rect(Rect2(x0, y0, w, h), Color("6b4520", 0.85), false, 1.5)
+		draw_rect(Rect2(x0 + 3, y0 + 3, w - 6, h - 6), Color("8a6c34", 0.35), false, 1.0)
+		var cy := y0 + pad + lh * 0.5
+		for row in ROWS:
+			var c := Vector2(x0 + pad + icon_r, cy)
+			MapArt.draw_node_icon(self, c, icon_r, String(row[0]), false)
+			draw_string(font, Vector2(x0 + pad + label_gap, cy + fsz * 0.35), String(row[1]),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, int(fsz), Color("3a2a16"))
+			cy += lh
 
 func _build_status() -> void:
 	_status = Label.new()
@@ -420,9 +429,12 @@ func _build_status() -> void:
 	_status.add_theme_color_override("font_color", UIFactory.C_TEXT)
 	add_child(_status)
 	_hud_nodes.append(_status)
-	# v0.147 真换本：原作地图**无图例、无文字标签**——节点类型靠实物造型辨认
-	# （骷髅=战斗、篝火=休整、麻袋=商人、捕兽夹=精英）。删除 v0.142 语义色图例条，
-	# 避免 StS 式"先看图例再规划"的 UI 感。LegendBar 类保留供纯 2D 回退/测试兼容，但不再挂载。
+	# v0.148：节点改成纯墨符号后，右下角挂一张小"说明卡"（墨符号+名称），
+	# 像摊在桌角的牌局说明，帮助辨认符号——不是 StS 式顶部语义色图例条。
+	var legend_bar := LegendBar.new()
+	legend_bar.name = "LegendBar"
+	legend_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(legend_bar)
 
 func _build_map() -> void:
 	var logger := get_node_or_null("/root/Logger")
@@ -436,7 +448,7 @@ func _build_map() -> void:
 		var btn := NodeIconButton.new()
 		btn.name = "Node_" + id
 		btn.set_meta("node_id", id)
-		btn.pivot_offset = Vector2(23, 23)  # nodePop 以中心缩放
+		btn.pivot_offset = Vector2(30, 30)  # nodePop 以中心缩放（v0.148 节点符号放大到 60px）
 		btn.pressed.connect(_on_node.bind(id))
 		_map_area.add_child(btn)
 		_node_buttons[id] = btn
@@ -523,7 +535,7 @@ func _refresh() -> void:
 		var btn: NodeIconButton = _node_buttons[id]
 		var node: Dictionary = _map._node(id)
 		var local := _map_to_local(_place(id))
-		btn.size = Vector2(50, 50)
+		btn.size = Vector2(60, 60)   # v0.148：2D 墨符号放大，便于辨认
 		btn.position = local - btn.size * 0.5
 		btn.icon_type = String(node.get("type", ""))
 		btn.label_text = String(node.get("label", ""))
@@ -537,7 +549,8 @@ func _refresh() -> void:
 		else:
 			btn.state = "locked"
 		btn.disabled = (id != _map.current_id and not _map.is_reachable(id))
-		btn.flat3d = (_stage3d != null)
+		# v0.148 原作化：节点恒为 2D 墨符号画在纸面上（3D 舞台只保留纸/树墙/墨线/棋子）。
+		btn.flat3d = false
 		btn.queue_redraw()
 		# v0.141：3D 实体同步状态（可达金环/当前抬升/锁定压暗）
 		# v0.142 T5：locked 且在前路两层 → 传 dim（半亮轮廓），其余照常。
@@ -1128,36 +1141,18 @@ class NodeIconButton extends Button:
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		var c := r.get_center()
-		# v0.141：3D 实体模式——按钮退为透明热区，只画可达/首领的文字标签，
-		# 造型/光环由下方 3D 实体负责，避免 2D 圆片盖住立体造型。
-		if flat3d:
-			# v0.147 真换本：原作节点**无文字标签**，类型靠实物造型辨认（骷髅/篝火/麻袋/捕兽夹）。
-			# 删除 v0.142 的中文标签 + 语义色条——那是 StS 式 UI 图标观感。3D 实体本身即全部信息。
-			# 仅当前可达节点给一圈极淡暖光脚斑提示"能点这里"，其余一律不画。
-			if state == "reachable":
-				var pr := mini(size.x, size.y) * 0.40
-				draw_arc(c, pr, 0.0, TAU, 24, Color("ffcf88", 0.22 + sin(_pulse) * 0.08), 2.0)
-			return
-		var radius := mini(size.x, size.y) * 0.42
+		# v0.148 原作化：节点回到**画在纸上的 2D 墨色符号**（不再由 3D 立体模型代劳）。
+		# flat3d 保留字段仅为纯2D回退/测试兼容；默认地图 flat3d=false，走这里绘制墨符号。
+		var radius := mini(size.x, size.y) * 0.46
+		# 状态靠墨色深浅 + 极淡脚影区分，不做发光/金框（原作无 UI 光效）。
+		# locked/visited 淡墨；reachable/current 浓墨；可达再给一圈极淡暖晕"能点这里"。
 		var dim := (state == "locked" or state == "visited")
-		# 可达脉冲光环
 		if state == "reachable":
-			var pr := radius + 6.0 + sin(_pulse) * 2.5
-			draw_arc(c, pr, 0.0, TAU, 24, Color("e8c14a", 0.55), 2.0)
-			draw_arc(c, pr + 3.0, 0.0, TAU, 24, Color("e8c14a", 0.25), 1.0)
+			draw_arc(c, radius + 3.0, 0.0, TAU, 20, Color("8a5a20", 0.28 + sin(_pulse) * 0.10), 1.5)
 		MapArt.draw_node_icon(self, c, radius, _icon_key(icon_type), dim)
-		# 当前位置：金框高亮
+		# 当前位置：脚下一点暖影（棋子本身已在此格，符号不抢戏）
 		if state == "current":
-			draw_arc(c, radius + 3.0, 0.0, TAU, 24, Color("ffcf7a", 0.95), 2.5)
-		# 可达/已访问的文字标签（JS：仅可达/已访问/首领显示）
-		if state == "reachable" or state == "visited" or icon_type.contains("boss") or icon_type == "final_boss":
-			if not label_text.is_empty():
-				var font: Font = ThemeDB.fallback_font
-				var fsz := 11
-				var tw := font.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-				var col := Color("7a2c12") if state == "reachable" else Color("5a5348", 0.6)
-				draw_string(font, Vector2(c.x - tw / 2.0, size.y - 2.0), label_text,
-					HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, col)
+			draw_arc(c, radius + 2.0, 0.0, TAU, 20, Color("6b4520", 0.35), 2.0)
 
 	func _icon_key(t: String) -> String:
 		match t:
