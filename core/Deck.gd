@@ -1,11 +1,11 @@
 class_name Deck
 extends RefCounted
-## 单一牌组 —— 推翻原「主牌堆+副牌堆」双堆设计，对齐用户拍板与原作第 2 章：
-## 只有一副牌组，固定 20 张；无副牌堆、无侧牌堆。
+## 单一牌组 —— 只有一副牌组，无副牌堆、无侧牌堆。
+## v0.155：效仿第1章，牌组随进度自然增长（打赢/事件拿到的卡直接进牌组），
+## 解除固定20张上限；DECK_SIZE 仅作开局起手张数，容量看 DECK_CAP。
 ## 机制无关骨架：只管容量约束与卡牌实例存取，不写任何具体卡牌内容。
-## 卡牌实例用 CardInstance，复用其分层存档（未变更只存 id）。
 
-const CAPACITY: int = DeckConfig.DECK_SIZE
+const CAPACITY: int = DeckConfig.DECK_CAP
 const DeathCardWear := preload("res://core/DeathCardWear.gd")
 
 var cards: Array[CardInstance] = []

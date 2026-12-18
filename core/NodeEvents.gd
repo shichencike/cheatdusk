@@ -204,14 +204,15 @@ func resolve_event(node_type: String, side: String = "") -> Dictionary:
 	var text := String(pool[int(_roll() * float(pool.size()))])
 	var granted_id := ""
 	var granted_name := ""
-	if _editor.collection.can_add():
+	if _editor != null and _editor.deck.can_add():
 		# 奖励用开局流派对应的王牌（不造新卡 id，只把已有流派卡作为奖励）
+		# v0.155：直接进牌组（效仿第1章），不走背包、不需玩家装填。
 		var reward_id := _pick_reward_id(side)
 		var card := CardInstance.new(reward_id)
-		if _editor.collection.add(card):
+		if _editor.grant_card(card):
 			granted_id = reward_id
 			granted_name = card_display_name(card)
-			text += "（获得卡牌：%s）" % granted_name
+			text += "（获得卡牌：%s，已加入牌组）" % granted_name
 	_log("info", "节点事件 %s：%s" % [node_type, text])
 	return {"ok": true, "text": text, "granted_id": granted_id, "granted_name": granted_name}
 
@@ -235,7 +236,7 @@ func cremate_inscribe(donor_pool: String, donor_index: int, side: String = "") -
 	var new_id := _pick_reward_id(side)
 	var new_card := CardInstance.new(new_id)
 	var new_name := card_display_name(new_card)
-	var granted := _editor.collection.add(new_card)
+	var granted := _editor.grant_card(new_card)  # v0.155：重生新卡直接进牌组
 	# 账本：不可逆转化的证据
 	var record := {
 		"seq": cremation_ledger.size() + 1,
@@ -252,9 +253,10 @@ func cremate_inscribe(donor_pool: String, donor_index: int, side: String = "") -
 		"seq": int(record["seq"]), "ledger_count": cremation_ledger.size(),
 	}
 
-## 是否具备焚尽重生条件（背包或牌组有非首领供体，且背包有空位接新卡）。
+## 是否具备焚尽重生条件（牌组/背包有非首领供体，且牌组能接住重生新卡）。
+## v0.155：新卡直接进牌组，故改看牌组容量（上限已抬到 DECK_CAP，正常恒可）。
 func can_cremate() -> bool:
-	if not _editor.collection.can_add():
+	if _editor == null or not _editor.deck.can_add():
 		return false
 	for pool in ["collection", "deck"]:
 		var arr: Array = (_editor.collection.cards if pool == "collection" else _editor.deck.cards)
@@ -471,8 +473,8 @@ func shop_buy(index: int, side: String, offers: Array, chips_api: Node = null, i
 		if target != null and target.has_method("grant_item"):
 			granted = bool(target.call("grant_item", iid))
 	elif kind == "card":
-		if _editor != null and _editor.collection.can_add():
-			granted = _editor.collection.add(CardInstance.new(iid))
+		if _editor != null and _editor.deck.can_add():
+			granted = _editor.grant_card(CardInstance.new(iid))  # v0.155：买的卡直接进牌组
 	# 扣筹码：进门费 + 货价（授予成功才扣）
 	var new_bal := bal
 	if granted and gs != null and gs.has_method("spend_chips"):

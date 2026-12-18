@@ -622,9 +622,9 @@ func _refresh() -> void:
 	var label := String(cur.get("label", "起点"))
 	var node_type := String(cur.get("type", "start"))
 	var deck_n := GameState.card_count()
-	var bag_n := GameState.deck_editor.collection.size() if GameState.deck_editor != null else 0
-	_status.text = "当前：%s（%s） · 可达 %d · 牌组 %d · 背包 %d" % [
-		label, node_type, _map.reachable().size(), deck_n, bag_n]
+	# v0.155：效仿第1章，去掉"背包"计数（构筑池已砍，卡都在牌组里）。
+	_status.text = "当前：%s（%s） · 可达 %d · 牌组 %d" % [
+		label, node_type, _map.reachable().size(), deck_n]
 	# v0.142 T5：lock-key 支线进度常驻提示（拿到毛皮后提示去找毛皮商人）
 	if GameState.fur_tokens() > 0:
 		_status.text += " · 【古旧毛皮×%d】寻毛皮商人兑换" % GameState.fur_tokens()
@@ -1107,13 +1107,13 @@ func _toast(msg: String) -> void:
 
 ## v0.142 T5：lock-key 支线兑现——毛皮换一张稀有卡（渡鸦，原作语感"毛皮换飞鸟"）。
 func _grant_fur_reward() -> void:
-	if GameState.deck_editor == null or GameState.deck_editor.collection == null:
-		return
-	if not GameState.deck_editor.collection.can_add():
+	# v0.155：效仿第1章——奖励卡直接进牌组，不走背包。
+	if GameState.deck_editor == null or not GameState.deck_editor.deck.can_add():
 		return
 	var CardInst := preload("res://core/CardInstance.gd")
 	var card = CardInst.new("raven")
-	GameState.deck_editor.collection.add(card)
+	GameState.deck_editor.grant_card(card)
+	_toast("毛皮换得的渡鸦已加入牌组")
 
 # ---------- 存档 ----------
 ## v0.150 防 SL：布局生成前先取回存档里的局种子，杜绝「退出重进/杀进程重开」重摇地图。

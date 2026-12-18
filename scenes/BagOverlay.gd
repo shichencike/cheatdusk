@@ -9,8 +9,7 @@ const CARD_H := 138.0
 const CardFacePainter := preload("res://core/CardFacePainter.gd")
 const MapArt := preload("res://core/MapArt.gd")
 
-var _deck: Array = []         # CardInstance[] 当前牌组
-var _collection: Array = []   # CardInstance[] 卡牌背包
+var _deck: Array = []         # CardInstance[] 当前牌组（v0.155：唯一卡池，随进度增长）
 var _items: Array = []        # String[] 消耗品 id
 var _font: Font = null
 
@@ -28,8 +27,7 @@ func setup() -> void:
 		var de: Object = gs.get("deck_editor")
 		if de.get("deck") != null:
 			_deck = (de.get("deck") as Object).get("cards").duplicate()
-		if de.get("collection") != null:
-			_collection = (de.get("collection") as Object).get("cards").duplicate()
+	# v0.155：效仿第1章，不再有"卡牌背包"构筑池；牌组随进度增长，全部卡都在牌组里。
 	if gs.has_method("item_ids"):
 		_items = gs.call("item_ids")
 	_build()
@@ -82,21 +80,20 @@ func _build() -> void:
 	head.add_child(close)
 
 	var hint := Label.new()
-	hint.text = "当前牌组 %d 张 · 卡牌背包 %d 张 · 道具 %d 件　（点「关闭」或按 Esc 返回地图）" % [
-		_deck.size(), _collection.size(), _items.size()]
+	hint.text = "当前牌组 %d 张 · 道具 %d 件　（打赢或事件拿到的卡会自动加入牌组；点「关闭」或按 Esc 返回地图）" % [
+		_deck.size(), _items.size()]
 	hint.add_theme_font_override("font", _font)
 	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", Color("a99b7d"))
 	vb.add_child(hint)
 
-	# 三栏
+	# v0.155 两栏：牌组 + 道具（去掉卡牌背包构筑池）
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols.add_theme_constant_override("separation", 14)
 	vb.add_child(cols)
 
 	cols.add_child(_make_card_column("当前牌组 (%d)" % _deck.size(), _deck))
-	cols.add_child(_make_card_column("卡牌背包 (%d)" % _collection.size(), _collection))
 	cols.add_child(_make_item_column("消耗品道具 (%d)" % _items.size()))
 
 func _make_card_column(title_text: String, cards: Array) -> Control:

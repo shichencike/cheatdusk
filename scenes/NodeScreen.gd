@@ -191,16 +191,16 @@ func _card_picker(on_pick: Callable, only_with_sigils: bool = false, exclude_bos
 	scroll.add_child(host)
 	_panel.add_child(scroll)
 	var shown := 0
-	for pool in ["deck", "collection"]:
-		var arr: Array = (_editor.deck.cards if pool == "deck" else _editor.collection.cards)
+	# v0.155：效仿第1章，砍掉背包构筑池，节点选牌只列牌组。
+	for pool in ["deck"]:
+		var arr: Array = _editor.deck.cards
 		for i in range(arr.size()):
 			var card: CardInstance = arr[i]
 			if only_with_sigils and card.sigils.count() == 0:
 				continue
 			if exclude_boss and not String(card.boss).is_empty():
 				continue   # v0.95 魔法阵：首领牌不可承接/转移印记，直接不列出
-			var label := "%s · %s · 攻%d 血%d" % [
-				("牌组" if pool == "deck" else "背包"),
+			var label := "%s · 攻%d 血%d" % [
 				_events.card_display_name(card), card.attack, card.health]
 			if card.sigils.count() > 0:
 				var names: Array = []
@@ -276,12 +276,12 @@ func _build_steam_entity() -> void:
 	leave.pressed.connect(_close)
 	_steam_overlay.add_child(leave)
 	_steam_overlay.show()
-	# 底部实体卡带：只列牌组/背包中非首领牌
+	# 底部实体卡带：v0.155 只列牌组中非首领牌（砍掉背包池）
 	for c in _steam_rail.get_children():
 		c.queue_free()
 	var made := 0
-	for pool in ["deck", "collection"]:
-		var arr: Array = (_editor.deck.cards if pool == "deck" else _editor.collection.cards)
+	for pool in ["deck"]:
+		var arr: Array = _editor.deck.cards
 		for i in range(arr.size()):
 			var card: CardInstance = arr[i]
 			if not String(card.boss).is_empty():
@@ -1030,7 +1030,7 @@ func _on_grave_pick(index: int) -> void:
 	var rec: Dictionary = _grave_pool[index]
 	var card: CardInstance = CardInstance.from_save_record(rec)
 	if card != null and _editor != null:
-		_editor.collection.add(card)
+		_editor.grant_card(card)  # v0.155：墓园重生卡直接进牌组
 	_sfx("cremation_reveal", 0.15)
 	_play_3d("play_cremation", true)
 	_clear_panel()

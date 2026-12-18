@@ -112,7 +112,7 @@ func _grant_death_card(forged_card: CardInstance = null) -> void:
 	if dc == null:
 		dc = CardInstance.new("boss_death")
 		dc.display_name = "归墟 · %s" % (_director.death_card_name if _director != null else "无名氏")
-	GameState.deck_editor.collection.add(dc)
+	GameState.deck_editor.grant_card(dc)  # v0.155：死亡牌直接进牌组，不走背包
 	# 写档（保留 legacy 标记，供后续新游戏继承这张死亡卡）
 	var save := get_node_or_null("/root/SaveStore")
 	if save != null:

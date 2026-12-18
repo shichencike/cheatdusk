@@ -19,6 +19,13 @@ func _init(deck_inst: Deck = null, collection_inst: Collection = null) -> void:
 	else:
 		collection = collection_inst
 
+## v0.155 效仿第1章：打赢/事件拿到的卡直接进牌组，不走背包、不需玩家装填。
+## 所有奖励卡统一走此入口；牌组上限已抬到 DECK_CAP，正常一局不会满。
+func grant_card(card: CardInstance) -> bool:
+	if card == null or not deck.can_add():
+		return false
+	return deck.add(card)
+
 ## 能否把背包第 collection_index 张装备进牌组
 func can_equip(collection_index: int) -> bool:
 	return collection_index >= 0 and collection_index < collection.size() and not deck.is_full()

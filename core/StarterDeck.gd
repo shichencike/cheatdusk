@@ -118,15 +118,17 @@ func generate(style: String, difficulty: String = "normal", cap_override: int = 
 	return {"deck": deck_part, "collection": col_ids}
 
 ## 一键生成 DeckEditor 实例（把 id 列表包成 CardInstance）。
+## v0.155：效仿第1章——开局只发一副20张流派牌组，不再发背包备用池
+## （原本 deck/collection 构成相同、是重复备份；砍构筑后背包无意义）。
 func build_editor(style: String, difficulty: String = "normal", cap_override: int = 0) -> DeckEditor:
 	var data := generate(style, difficulty, cap_override)
 	var ed := DeckEditor.new()
 	if data.is_empty():
 		return ed
+	# v0.155：开局不发背包备用池；但保留薄囊等赌局对 collection 兼容骨架的容量效果，
+	# 使赌局加注内容不失效（背包玩家流程不用，仅作为效果载体保留）。
 	if cap_override > 0:
 		ed.collection.capacity_override = cap_override
 	for id in data.get("deck", []):
 		ed.deck.add(CardInstance.new(String(id)))
-	for id in data.get("collection", []):
-		ed.collection.add(CardInstance.new(String(id)))
 	return ed
