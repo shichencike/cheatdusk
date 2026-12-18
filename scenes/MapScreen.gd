@@ -29,6 +29,7 @@ var _hud_nodes: Array = []          # 顶栏/状态栏（淡入动画）
 var _node_buttons: Dictionary = {}  # id -> Button
 var _node_layers: Dictionary = {}   # v0.142 T2/T3：id -> 层号（灯串入场顺序 / 暗灯分层）
 var _clear_overlay: Control = null  # 通关结算层
+var _bag_overlay: Control = null    # v0.154 行囊查看层（只读，非地图节点）
 var _unfolding: bool = false        # 展开动画期间禁止点击
 var _walking: bool = false          # 棋子行走期间禁止点击（走到才算进入下一节点）
 
@@ -287,6 +288,22 @@ func _build_top() -> void:
 	var dot_gap := Control.new()
 	dot_gap.custom_minimum_size = Vector2(20, 0)
 	top.add_child(dot_gap)
+
+	# v0.154 行囊按钮：地图 HUD 元素，非地图节点——只读查看牌组/背包/道具，不接入 DAG。
+	var bag := Button.new()
+	bag.name = "BagButton"
+	bag.custom_minimum_size = Vector2(112, 40)
+	var bag_tex: Texture2D = MapArt.node_texture("bag")
+	if bag_tex != null:
+		bag.icon = bag_tex
+		bag.expand_icon = true
+		bag.text = " 行囊"
+	else:
+		bag.text = "🎒 行囊"
+	bag.add_theme_font_size_override("font_size", 15)
+	bag.tooltip_text = "查看当前牌组、卡牌背包与消耗品道具（只读）"
+	bag.pressed.connect(_open_bag)
+	top.add_child(bag)
 
 	var back := UIFactory.button("返回标题")
 	back.name = "BackButton"
@@ -1184,6 +1201,24 @@ func _restore_progress() -> void:
 		GameState.deck_editor = DeckEditor.from_save({
 			"deck": st.get("deck", []), "collection": st.get("collection", []),
 		})
+
+## v0.154 打开行囊：只读覆盖层，查看牌组/卡牌背包/消耗品，关闭后回到地图原状。
+func _open_bag() -> void:
+	if _bag_overlay != null and is_instance_valid(_bag_overlay):
+		return
+	var layer := BagOverlay.new()
+	layer.name = "BagOverlay"
+	_bag_overlay = layer
+	layer.closed.connect(_on_bag_closed)
+	add_child(layer)
+	# 显式给覆盖层尺寸：纯代码 new 的 Control 在无 .tscn 锚点预设时可能拿到 0 尺寸，
+	# 导致遮罩/面板塌缩只剩文字。这里以地图自身视口尺寸兜底，确保覆盖层铺满。
+	layer.position = Vector2.ZERO
+	layer.size = size
+	layer.setup()
+
+func _on_bag_closed() -> void:
+	_bag_overlay = null
 
 func _on_back() -> void:
 	GameState.return_to_menu()
